@@ -1,0 +1,21 @@
+pipeline:
+  ingestion:
+    raw_corpus_location: "/Users/joseluna/xgeeks/experiments/datasets/coffee_db"
+    raw_corpus_output: "ingest_folder2/coffee.jsonl"
+    save_corpus: true
+
+  chunking:
+    enabled: true
+    chunker_type: "LlamaIndexChunker"
+    strategy: "sentence"
+    chunk_size: 128
+    chunk_overlap: 0
+    window_size: 3
+
+  generation:
+    enabled: true
+    llm_provider: "ollama"
+    llm_name: "gemma3:4b"
+    system_prompt: "generate_qa"
+    qa_output: "golden_qa.jsonl"
+    sample_size: 10

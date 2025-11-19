@@ -42,6 +42,9 @@ class GoldenQAGenerator:
         
         print(f"Generating QA pairs for {len(chunks)} chunks...")
         
+        found_count = 0
+        not_found_count = 0
+
         for chunk in tqdm(chunks, desc="Processing Chunks"):
             try:
                 # 1. Generate QA from LLM
@@ -50,42 +53,45 @@ class GoldenQAGenerator:
                     system=system_prompt
                 )
                 
-                # Handle both dict and list returns (though prompt asks for dict with "questions" key)
                 questions_list = []
                 if isinstance(response, dict):
                     questions_list = response.get("questions", [])
                 elif isinstance(response, list):
                     questions_list = response
                 
-                # 2. Process each question
                 for item in questions_list:
-                    # Get local indices
-                    ans_start_local = item.get("answer_start")
-                    ans_end_local = item.get("answer_end")
-                    
-                    if ans_start_local is None or ans_end_local is None:
+                    if not isinstance(item, dict):
+                        continue
+                        
+                    answer_text = item.get("answer")
+                    if not answer_text:
                         continue
 
-                    # 3. Resolve global indices using the corpus
-                    # Note: resolve_chunk_indices returns the CHUNK's start/end in the doc
+                    ans_start_local = chunk.text.find(answer_text)
+                    
+                    if ans_start_local == -1:
+                        ans_start_local = chunk.text.find(answer_text.strip())
+                    
+                    if ans_start_local == -1:
+                        not_found_count += 1
+                        continue
+                    
+                    found_count += 1
+                    ans_end_local = ans_start_local + len(answer_text)
+
                     chunk_global_start, chunk_global_end = corpus.resolve_chunk_indices(
                         chunk_text=chunk.text,
                         doc_id=chunk.ref_doc_id,
-                        # Use chunk metadata if available, otherwise fallback to search
                         start_char_idx=getattr(chunk, "start_char_idx", None),
                         end_char_idx=getattr(chunk, "end_char_idx", None)
                     )
 
                     if chunk_global_start == -1:
-                        print(f"Warning: Could not locate chunk {chunk.node_id} in document {chunk.ref_doc_id}")
                         continue
 
-                    # Calculate absolute global position of the answer
                     ans_start_global = chunk_global_start + ans_start_local
                     ans_end_global = chunk_global_start + ans_end_local
 
-                    # 5. Verify and Repair Global Indices
-                    # Check if the text at the calculated global position matches the answer
                     answer_text = item.get("answer")
                     doc_text_slice = corpus.get_text_slice(chunk.ref_doc_id, ans_start_global, ans_end_global)
                     
@@ -93,26 +99,18 @@ class GoldenQAGenerator:
                         # Mismatch detected. Attempt to find the exact answer text in the document.
                         doc = corpus.get_corpus_by_id(chunk.ref_doc_id)
                         if doc:
-                            # Search for the answer text starting near the chunk to avoid false positives from duplicates
-                            # Give a small buffer before the chunk start
                             search_start_idx = max(0, chunk_global_start - 50)
                             found_idx = doc.text.find(answer_text, search_start_idx)
                             
                             if found_idx == -1:
-                                # Fallback: search from the beginning of the document
                                 found_idx = doc.text.find(answer_text)
                             
                             if found_idx != -1:
-                                # Found the answer elsewhere in the doc. Update global indices.
                                 ans_start_global = found_idx
                                 ans_end_global = found_idx + len(answer_text)
                             else:
-                                os.system('clear')
-                                print(f"Warning: Answer '{answer_text}' not found in doc {chunk.ref_doc_id} (Chunk {chunk.node_id})")
-                                # Skip this pair if we can't find the answer text in the source document
                                 continue
 
-                    # 6. Build Record using QAPair dataclass
                     qa_pair = QAPair(
                         doc_id=chunk.ref_doc_id,
                         chunk_id=chunk.node_id,
@@ -131,7 +129,10 @@ class GoldenQAGenerator:
                 print(f"Error processing chunk {chunk.node_id}: {e}")
                 continue
 
-        # 5. Save to JSONL
         qa_corpus.save(output_path)
+        
+        print("-" * 30)
+        print(f"not found questions: {not_found_count}")
+        print(f"found questions: {found_count}")
+        print(f"total: {found_count + not_found_count}")
         print(f"Saved {len(qa_corpus)} QA pairs to {output_path}")
-

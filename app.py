@@ -11,7 +11,7 @@ DATASET_PATH = "ingest_folder/coffee.jsonl"
 
 def generate_golden_qa():
     print("Loading corpus...")
-    corpus = IngestionPipeline.load(DATASET_PATH) 
+    corpus = IngestionPipeline.load(DATASET_PATH)
     print(f"Loaded {len(corpus)} documents.")
 
     # 3. Chunking
@@ -19,17 +19,17 @@ def generate_golden_qa():
     chunker = LlamaIndexChunker(
         strategy="sentence", 
         chunk_size=128, 
-        chunk_overlap=20,
+        chunk_overlap=0,
     )
     
     # Generate nodes (chunks)
     nodes = chunker.chunk(corpus.documents)
     print(f"Generated {len(nodes)} chunks.")
 
-    llm = OllamaLLM(model="phi4-mini:3.8b")
+    llm = OllamaLLM(model="gemma3:4b")
 
     golden_qa_generator = GoldenQAGenerator(llm)
-    golden_qa_generator.generate_from_chunks(nodes[:10], corpus, SystemPromptLoader.load("generate_qa"), "golden_qa.jsonl")
+    golden_qa_generator.generate_from_chunks(nodes, corpus, SystemPromptLoader.load("generate_qa"), "golden_qa.jsonl")
     print("Golden QA generation complete.")
     
 def load_golden_qa():
@@ -46,7 +46,7 @@ def load_golden_qa():
 
 def main():
     """Main function to run the RAG testing framework."""
-    # generate_golden_qa()
+    generate_golden_qa()
     load_golden_qa()
 
 if __name__ == "__main__":
