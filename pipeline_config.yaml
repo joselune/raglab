@@ -17,5 +17,59 @@ pipeline:
     llm_provider: "ollama"
     llm_name: "gemma3:4b"
     system_prompt: "generate_qa"
-    qa_output: "golden_qa.jsonl"
+    qa_output: "ingest_folder2/golden_qa.jsonl"
     sample_size: 10
+
+  evaluation:
+    chunkers:
+      - id: "recursive_256_64"
+        kind: "sentence"
+        chunk_size: 256
+        chunk_overlap: 64
+      - id: "recursive_512_128"
+        kind: "sentence"
+        chunk_size: 512
+        chunk_overlap: 128
+      - id: "tokens_256_32"
+        kind: "token"
+        chunk_size: 256
+        chunk_overlap: 32
+
+    embedders:
+      - provider: "ollama"
+        model: "bge-small"
+        batch_size: 64
+        normalize: true
+
+    retrievers:
+      - id: "vector_cosine_k20"
+        index: "vector"
+        metric: "cosine"
+        top_k: 20
+      - id: "bm25_k20"
+        index: "bm25"
+        metric: "none"
+        top_k: 20
+      - id: "hybrid_k20"
+        index: "hybrid"
+        metric: "cosine"
+        top_k: 20
+        alpha: 0.5
+
+    generation:
+      enabled: false
+      provider: "ollama"
+      model: "gemma3:4b"
+
+    evaluation:
+      retrieval_metrics:
+        - "overlap_with_golden_span"
+        - "same_chunk_id_as_golden"
+        - "chunk_start_end_overlap"
+        - "found_right_chunk_at_all"
+        - "top_k_overlap"
+        - "first_relevant_rank"
+        - "coverage_test"
+        - "within_retrieved_chunks_coverage"
+      answer_metrics: []
+      log_per_question: true

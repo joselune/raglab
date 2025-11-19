@@ -1,5 +1,5 @@
 from pathlib import Path
-from typing import Any, Dict, Literal, Optional
+from typing import Any, Dict, List, Literal, Optional
 
 import yaml
 from pydantic import BaseModel, ValidationError
@@ -29,10 +29,54 @@ class GenerationConfig(BaseModel):
     sample_size: Optional[int] = None
 
 
+class EvalChunkerConfig(BaseModel):
+    id: str
+    kind: Literal["sentence", "token", "window"]
+    chunk_size: int
+    chunk_overlap: int
+    window_size: Optional[int] = None
+
+
+class EvalEmbedderConfig(BaseModel):
+    provider: Literal["ollama", "chatgpt"]
+    model: str
+    batch_size: int
+    normalize: bool
+
+
+class EvalRetrieverConfig(BaseModel):
+    id: str
+    index: Literal["vector", "bm25", "hybrid"]
+    metric: Literal["cosine", "l2", "dot", "jaccard", "none"]
+    top_k: int
+    alpha: Optional[float] = 0.5
+
+
+class EvalGenerationConfig(BaseModel):
+    enabled: bool
+    provider: Optional[str] = None
+    model: Optional[str] = None
+
+
+class EvaluationSettingsConfig(BaseModel):
+    retrieval_metrics: List[str]
+    answer_metrics: List[str]
+    log_per_question: bool
+
+
+class EvaluationConfig(BaseModel):
+    chunkers: List[EvalChunkerConfig]
+    embedders: List[EvalEmbedderConfig]
+    retrievers: List[EvalRetrieverConfig]
+    generation: EvalGenerationConfig
+    evaluation: EvaluationSettingsConfig
+
+
 class PipelineConfig(BaseModel):
     ingestion: IngestionConfig
     chunking: ChunkingConfig
     generation: GenerationConfig
+    evaluation: EvaluationConfig
 
 
 class ConfigError(Exception):
