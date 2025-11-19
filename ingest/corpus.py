@@ -78,6 +78,28 @@ class Corpus:
         else:
             raise ValueError("Format must be 'parquet' or 'jsonl'")
     
+    def get_text_slice(self, doc_id: str, start: int, end: int) -> Optional[str]:
+        """
+        Retrieves a slice of text from a specific document.
+
+        Args:
+            doc_id: The ID of the document.
+            start: The starting character index (inclusive).
+            end: The ending character index (exclusive).
+
+        Returns:
+            str: The text slice if found, else None.
+        """
+        doc = self.get_corpus_by_id(doc_id)
+        if not doc:
+            return None
+            
+        # Basic bounds checking
+        if start < 0 or end > len(doc.text) or start > end:
+            return None
+            
+        return doc.text[start:end]
+
     def resolve_chunk_indices(self, chunk_text: str, doc_id: str, start_char_idx: Optional[int] = None, end_char_idx: Optional[int] = None) -> Tuple[int, int]:
         """
         Resolves or validates the start and end indices of a chunk within its parent document.
