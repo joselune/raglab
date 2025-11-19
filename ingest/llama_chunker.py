@@ -1,48 +1,43 @@
-from typing import List, Literal, Optional, Union
+from typing import List, Literal
 
 from llama_index.core import Document as LlamaDocument
 from llama_index.core.node_parser import (
     SentenceSplitter,
     TokenTextSplitter,
     SentenceWindowNodeParser,
-    SemanticSplitterNodeParser,
 )
 from llama_index.core.schema import BaseNode
 
 from base_classes.base_chunker import BaseChunker
 from ingest.ingest_data import Document
-from ingest.ollama_embedder import OllamaEmbedder
 
 
 class LlamaIndexChunker(BaseChunker):
     """
     A concrete implementation of BaseChunker using LlamaIndex.
-    Supports 'sentence', 'token', 'window', and 'semantic' strategies.
+    Supports 'sentence', 'token', and 'window' strategies.
     """
 
     def __init__(
         self,
-        strategy: Literal["sentence", "token", "window", "semantic"] = "sentence",
+        strategy: Literal["sentence", "token", "window"] = "sentence",
         chunk_size: int = 1024,
         chunk_overlap: int = 20,
         window_size: int = 3,
-        embedder: Optional[OllamaEmbedder] = None,
     ) -> None:
         """
         Initialize the LlamaIndex chunker.
 
         Args:
-            strategy: One of "sentence", "token", "window", or "semantic".
+            strategy: One of "sentence", "token", or "window".
             chunk_size: Size of chunks (tokens). Used for sentence and token strategies.
             chunk_overlap: Overlap between chunks. Used for sentence and token strategies.
             window_size: Number of sentences to include in the window (for 'window' strategy).
-            embedder: An OllamaEmbedder instance (required for 'semantic' strategy).
         """
         self.strategy = strategy
         self.chunk_size = chunk_size
         self.chunk_overlap = chunk_overlap
         self.window_size = window_size
-        self.embedder = embedder
 
         if strategy == "sentence":
             self.splitter = SentenceSplitter(
@@ -58,18 +53,9 @@ class LlamaIndexChunker(BaseChunker):
                 window_metadata_key="window",
                 original_text_metadata_key="original_text",
             )
-        elif strategy == "semantic":
-            if not embedder:
-                raise ValueError("Embedder is required for semantic splitting strategy.")
-            # We need the raw LlamaIndex embedding model from our wrapper
-            self.splitter = SemanticSplitterNodeParser(
-                buffer_size=1,
-                breakpoint_percentile_threshold=95,
-                embed_model=embedder._embed_model,
-            )
         else:
             raise ValueError(
-                f"Unknown strategy: {strategy}. Use 'sentence', 'token', 'window', or 'semantic'."
+                f"Unknown strategy: {strategy}. Use 'sentence', 'token', or 'window'."
             )
 
     def _to_llama_documents(self, documents: List[Document]) -> List[LlamaDocument]:
