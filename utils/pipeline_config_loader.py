@@ -40,8 +40,6 @@ class EvalChunkerConfig(BaseModel):
 class EvalEmbedderConfig(BaseModel):
     provider: Literal["ollama", "chatgpt"]
     model: str
-    batch_size: int
-    normalize: bool
 
 
 class EvalRetrieverConfig(BaseModel):

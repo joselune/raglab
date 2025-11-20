@@ -1,7 +1,7 @@
 pipeline:
   ingestion:
     raw_corpus_location: "/Users/joseluna/xgeeks/experiments/datasets/coffee_db"
-    raw_corpus_output: "ingest_folder2/coffee.jsonl"
+    raw_corpus_output: "ingest_folder/coffee.jsonl"
     save_corpus: true
 
   chunking:
@@ -17,7 +17,7 @@ pipeline:
     llm_provider: "ollama"
     llm_name: "gemma3:4b"
     system_prompt: "generate_qa"
-    qa_output: "ingest_folder2/golden_qa.jsonl"
+    qa_output: "ingest_folder/golden_qa.jsonl"
     sample_size: 10
 
   evaluation:
@@ -37,24 +37,21 @@ pipeline:
 
     embedders:
       - provider: "ollama"
-        model: "bge-small"
-        batch_size: 64
-        normalize: true
+        model: "nomic-embed-text"
 
     retrievers:
       - id: "vector_cosine_k20"
         index: "vector"
         metric: "cosine"
         top_k: 20
-      - id: "bm25_k20"
-        index: "bm25"
-        metric: "none"
+      - id: "vector_dot_k20"
+        index: "vector"
+        metric: "dot"
         top_k: 20
-      - id: "hybrid_k20"
-        index: "hybrid"
-        metric: "cosine"
+      - id: "vector_l2_k20"
+        index: "vector"
+        metric: "l2"
         top_k: 20
-        alpha: 0.5
 
     generation:
       enabled: false
