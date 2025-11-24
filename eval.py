@@ -1,3 +1,4 @@
+import gc
 import logging
 import time
 from copy import deepcopy
@@ -16,10 +17,12 @@ from utils.flushers import TxtFlusher
 from utils.pipeline_config_loader import EvalRetrieverConfig, PipelineConfigLoader, ConfigError, EvaluationSettingsConfig
 
 
+# Sleep time between retriever tests
+SLEEP_TIME = 3  # Seconds between retriever configurations
+
+
 ChunkKey = Tuple[str, str, int, int, int]
 EmbedKey = Tuple[ChunkKey, str]
-
-SLEEP_TIME = 3
 
 def _chunk_once(
     chunker: LlamaIndexChunker,
@@ -142,61 +145,114 @@ def run_experiments(
                     # 3. Check if the result is a valid answer
                     # 4. Check if the result is a valid answer
 
-                # TODO: Logic to run the pipeline for this specific trio
-                # 1. dataset = chunker.chunk(corpus)
-                # 2. embeddings = embedder.embed(dataset)
-                # 3. retriever = Retriever(config=retriever_conf, index=embeddings)
-                # 4. results = evaluate(retriever, golden_qa)
-
                 print("Sleeping 3 seconds before the next experiment...")
                 time.sleep(SLEEP_TIME)
         
     print("All experiments completed.")
 
-def main():
+def run_single_experiment(
+    chunker_id: str,
+    embedder_model: str,
+    config_path: str = "pipeline_config.yaml"
+) -> None:
+    """
+    Run all retrievers for a single chunker+embedder combination.
+    
+    This function is designed to run in an isolated process. It filters
+    the configuration to a specific chunker and embedder, then runs all
+    retrievers for that combination.
+    
+    Args:
+        chunker_id: Chunker ID from config (e.g., "recursive_256_64")
+        embedder_model: Model name (e.g., "nomic-embed-text")
+        config_path: Path to pipeline config (default: "pipeline_config.yaml")
+        
+    Raises:
+        ValueError: If chunker_id or embedder_model not found in config
+        ConfigError: If configuration file is invalid
+    """
+    # Load configuration
     try:
-        config = PipelineConfigLoader.load("pipeline_config.yaml")
+        config = PipelineConfigLoader.load(config_path)
     except ConfigError as e:
-        print(f"Failed to load configuration: {e}")
-        return
-
+        raise ConfigError(f"Failed to load configuration: {e}") from e
+    
+    # Set verbose logging flag based on config
+    from evaluation.ollama_embedder import set_verbose_logging
+    set_verbose_logging(config.logging.verbose)
+    
     eval_config = config.evaluation
-
-    # --- Chunkers ---
-    chunkers = []
-    for chunker_conf in eval_config.chunkers:
-        chunker = LlamaIndexChunker(
-            strategy=chunker_conf.kind,
-            chunk_size=chunker_conf.chunk_size,
-            chunk_overlap=chunker_conf.chunk_overlap,
-            window_size=chunker_conf.window_size,
+    
+    # Find matching chunker
+    chunker_conf = None
+    for conf in eval_config.chunkers:
+        if conf.id == chunker_id:
+            chunker_conf = conf
+            break
+    
+    if chunker_conf is None:
+        raise ValueError(
+            f"Chunker '{chunker_id}' not found in config. "
+            f"Available chunkers: {[c.id for c in eval_config.chunkers]}"
         )
-        chunkers.append(chunker)
-
-    # --- Embedders ---
-    embedders = []
-    for embedder_conf in eval_config.embedders:
-        if embedder_conf.provider == "ollama":
-            embedders.append(
-                OllamaEmbedder(
-                    model_name=embedder_conf.model
-                )
-            )
-    # If provider is different, we currently skip
-
-    # --- Retrievers ---
-    # Using configs directly as requested since Retriever class is not yet implemented
-    retrievers = eval_config.retrievers
-
-    # --- Execution ---
-    run_experiments(
-        corpus_path=config.ingestion.raw_corpus_output,
-        golden_qa_path=config.generation.qa_output,
-        chunkers=chunkers,
-        embedders=embedders,
-        retriever_configs=retrievers,
-        evaluation_settings=eval_config.evaluation
+    
+    # Find matching embedder
+    embedder_conf = None
+    for conf in eval_config.embedders:
+        if conf.model == embedder_model:
+            embedder_conf = conf
+            break
+    
+    if embedder_conf is None:
+        raise ValueError(
+            f"Embedder '{embedder_model}' not found in config. "
+            f"Available embedders: {[e.model for e in eval_config.embedders]}"
+        )
+    
+    # Build single-item lists
+    chunker = LlamaIndexChunker(
+        strategy=chunker_conf.kind,
+        chunk_size=chunker_conf.chunk_size,
+        chunk_overlap=chunker_conf.chunk_overlap,
+        window_size=chunker_conf.window_size,
     )
-
-if __name__ == "__main__":
-    main()
+    chunkers = [chunker]
+    
+    embedder = OllamaEmbedder(model_name=embedder_conf.model)
+    embedders = [embedder]
+    
+    # Use all retrievers for this chunker+embedder combination
+    retrievers = eval_config.retrievers
+    
+    verbose = config.logging.verbose
+    logging.info(f"Running experiment: chunker={chunker_id}, embedder={embedder_model}")
+    if verbose:
+        logging.info(f"Will test {len(retrievers)} retriever configurations")
+        logging.info(f"Verbose logging: enabled")
+    
+    # Run experiments
+    try:
+        run_experiments(
+            corpus_path=config.ingestion.raw_corpus_output,
+            golden_qa_path=config.generation.qa_output,
+            chunkers=chunkers,
+            embedders=embedders,
+            retriever_configs=retrievers,
+            evaluation_settings=eval_config.evaluation
+        )
+    finally:
+        # Cleanup: explicitly delete embedder and force garbage collection
+        # This helps release Ollama connections and memory
+        verbose = config.logging.verbose
+        if verbose:
+            logging.info("Starting cleanup...")
+        del embedders
+        del embedder
+        gc.collect()
+        
+        # Brief pause to let Ollama clean up its internal state
+        if verbose:
+            logging.info("Waiting for Ollama to release resources...")
+        time.sleep(2)
+        if verbose:
+            logging.info("Cleanup complete")

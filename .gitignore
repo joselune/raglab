@@ -6,3 +6,6 @@ __pycache__/
 *.jsonl
 *.json
 *.txt
+ingest_folder/experiment_runner.log
+ingest_folder/worker_*.log
+ingest_folder/experiments_registry.json

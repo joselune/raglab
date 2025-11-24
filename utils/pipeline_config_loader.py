@@ -5,6 +5,10 @@ import yaml
 from pydantic import BaseModel, ValidationError
 
 
+class LoggingConfig(BaseModel):
+    verbose: bool = False  # Default to minimal logging
+
+
 class IngestionConfig(BaseModel):
     raw_corpus_location: str
     raw_corpus_output: str
@@ -71,6 +75,7 @@ class EvaluationConfig(BaseModel):
 
 
 class PipelineConfig(BaseModel):
+    logging: LoggingConfig = LoggingConfig()  # Default to non-verbose
     ingestion: IngestionConfig
     chunking: ChunkingConfig
     generation: GenerationConfig
