@@ -1,6 +1,6 @@
 pipeline:
   logging:
-    verbose: true # Enable detailed progress logs (embedding progress, cleanup, etc.)
+    verbose: true
 
   ingestion:
     raw_corpus_location: "/Users/joseluna/xgeeks/experiments/datasets/coffee_db"
@@ -46,27 +46,28 @@ pipeline:
         chunk_overlap: 64
 
       # Window-based chunkers (sentence window approach)
+      # Note: window_size controls number of sentences per chunk
+      # Keep low (2-3) to avoid exceeding Ollama's embedding limits
+      - id: "window_2"
+        kind: "window"
+        chunk_size: 256 # Not used by window chunker
+        chunk_overlap: 0 # Not used by window chunker
+        window_size: 2
       - id: "window_3"
         kind: "window"
-        chunk_size: 256
-        chunk_overlap: 0
+        chunk_size: 256 # Not used by window chunker
+        chunk_overlap: 0 # Not used by window chunker
         window_size: 3
-      - id: "window_5"
-        kind: "window"
-        chunk_size: 256
-        chunk_overlap: 0
-        window_size: 5
 
     embedders:
       - provider: "ollama"
         model: "nomic-embed-text"
+      # - provider: "ollama"
+      #   model: "embeddinggemma"
 
     retrievers:
       # Vector-based retrievers (different similarity metrics)
-      - id: "vector_cosine_k10"
-        index: "vector"
-        metric: "cosine"
-        top_k: 10
+      # Supported metrics: cosine, dot, l2
       - id: "vector_cosine_k20"
         index: "vector"
         metric: "cosine"
@@ -75,24 +76,30 @@ pipeline:
         index: "vector"
         metric: "dot"
         top_k: 10
-
-      # BM25 retriever (keyword-based)
-      - id: "bm25_k10"
-        index: "bm25"
-        metric: "none"
+      - id: "vector_l2_k10"
+        index: "vector"
+        metric: "l2"
         top_k: 10
 
-      # Hybrid retriever (combines vector + bm25)
-      - id: "hybrid_balanced_k10"
-        index: "hybrid"
-        metric: "cosine"
-        top_k: 10
-        alpha: 0.5
-      - id: "hybrid_vector_heavy_k10"
-        index: "hybrid"
-        metric: "cosine"
-        top_k: 10
-        alpha: 0.7
+      # BM25 retriever (keyword-based) - NOT YET IMPLEMENTED
+      # Will raise NotImplementedError until BM25 retriever is added
+      # - id: "bm25_k10"
+      #   index: "bm25"
+      #   metric: "none"
+      #   top_k: 10
+
+      # Hybrid retriever (combines vector + bm25) - NOT YET IMPLEMENTED
+      # Will raise NotImplementedError until hybrid retriever is added
+      # - id: "hybrid_balanced_k10"
+      #   index: "hybrid"
+      #   metric: "cosine"
+      #   top_k: 10
+      #   alpha: 0.5  # 0.5 = balanced, 1.0 = full vector, 0.0 = full BM25
+      # - id: "hybrid_vector_heavy_k10"
+      #   index: "hybrid"
+      #   metric: "cosine"
+      #   top_k: 10
+      #   alpha: 0.7  # Vector-heavy weighting
 
     generation:
       enabled: false

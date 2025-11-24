@@ -37,6 +37,8 @@ class OllamaEmbedder(BaseEmbedder):
         self,
         model_name: str = "nomic-embed-text",
         base_url: str = "http://localhost:11434",
+        max_safe_chars: int = 8000,  # Ollama-specific safe limit
+        skip_oversized: bool = True,
     ) -> None:
         """
         Initialize the Ollama embedder.
@@ -44,7 +46,12 @@ class OllamaEmbedder(BaseEmbedder):
         Args:
             model_name: The name of the model to use.
             base_url: The URL of the Ollama server.
+            max_safe_chars: Maximum characters per chunk (default: 8000 for Ollama)
+            skip_oversized: If True, skip oversized chunks; if False, truncate them
         """
+        # Initialize base class safeguards with Ollama-specific limits
+        super().__init__(max_safe_chars=max_safe_chars, skip_oversized=skip_oversized)
+        
         self.model_name = model_name
         self.base_url = base_url
         self._embed_model = OllamaEmbedding(
@@ -68,13 +75,17 @@ class OllamaEmbedder(BaseEmbedder):
         Uses adaptive delays between embeddings based on chunk size to prevent
         server overload. Updates the nodes in-place and returns them.
         
+        Uses base class safeguards to skip or truncate oversized chunks that could
+        cause Ollama to crash.
+        
         Args:
             nodes: List of nodes to embed
             
         Returns:
-            The same list of nodes with embeddings added
+            The same list of nodes with embeddings added (oversized chunks skipped)
         """
         total = len(nodes)
+        skipped_chunks = []
         
         if _VERBOSE_LOGGING:
             logging.info(f"Embedding {total} documents with adaptive throttling")
@@ -82,6 +93,21 @@ class OllamaEmbedder(BaseEmbedder):
         for idx, node in enumerate(nodes):
             # get_content with metadata_mode="embed" ensures we embed what we expect
             text_to_embed = node.get_content(metadata_mode="embed")
+            
+            # SAFEGUARD: Validate chunk size using base class method
+            is_valid, processed_text = self.validate_chunk_size(text_to_embed, idx, total)
+            
+            if not is_valid:
+                # Track skipped chunk for reporting
+                skipped_chunks.append({
+                    'node_id': node.node_id,
+                    'length': len(text_to_embed),
+                    'estimated_tokens': len(text_to_embed) / 2.5
+                })
+                continue
+            
+            # Use the processed text (original or truncated)
+            text_to_embed = processed_text
             
             # Use retry wrapper for embedding
             embedding = self._embed_with_retry(text_to_embed)
@@ -96,8 +122,11 @@ class OllamaEmbedder(BaseEmbedder):
                 else:
                     time.sleep(NORMAL_CHUNK_DELAY)
         
+        # Report skipped chunks using base class method
+        self.report_skipped_chunks(skipped_chunks, total)
+        
         if _VERBOSE_LOGGING:
-            logging.info(f"Completed embedding {total} documents")
+            logging.info(f"Completed embedding {total - len(skipped_chunks)}/{total} documents")
         return nodes
 
     def embed_query(self, query: str) -> List[float]:

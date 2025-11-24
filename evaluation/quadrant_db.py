@@ -71,6 +71,10 @@ class QuadrantDB(BaseVectorDB):
             # Store original node specific info if needed to reconstruct
             payload["node_id"] = node.node_id
             
+            # Store parent document reference from node property (redundant safety)
+            if hasattr(node, 'ref_doc_id') and node.ref_doc_id:
+                payload["doc_id"] = node.ref_doc_id
+            
             points.append(
                 models.PointStruct(
                     id=node.node_id, 

@@ -8,12 +8,16 @@ from typing import Any, Dict, List, Tuple
 from llama_index.core.schema import BaseNode
 
 from evaluation.quadrant_db import QuadrantDB
+from evaluation.hit_rate_metric import HitRateMetric
+from evaluation.mrr_metric import MRRMetric
+from evaluation.ndcg_metric import NDCGMetric
+from evaluation.precision_metric import PrecisionMetric
 from ingest.ingestion_pipeline import IngestionPipeline
 from ingest.llama_chunker import LlamaIndexChunker
 from evaluation.ollama_embedder import OllamaEmbedder
 from qa.qa_data import GoldenQACorpus
 from utils.experiment_recorder import ExperimentRecorder
-from utils.flushers import TxtFlusher
+from utils.flushers import JsonFlusher
 from utils.pipeline_config_loader import EvalRetrieverConfig, PipelineConfigLoader, ConfigError, EvaluationSettingsConfig
 
 
@@ -80,9 +84,9 @@ def run_experiments(
     corpus = IngestionPipeline.load(corpus_path)
     golden_qa = GoldenQACorpus.load(golden_qa_path)
 
-    experiment_output = str(Path(golden_qa_path).parent / "experiments.txt")
+    experiment_output = str(Path(golden_qa_path).parent / "evaluations.json")
     experiment_recorder = ExperimentRecorder(
-        flusher=TxtFlusher(output_path=experiment_output)
+        flusher=JsonFlusher(output_path=experiment_output)
     )
     chunk_cache: Dict[ChunkKey, List[BaseNode]] = {}
     embed_cache: Dict[EmbedKey, List[BaseNode]] = {}
@@ -96,8 +100,12 @@ def run_experiments(
 
             for retriever_conf in retriever_configs:
                 experiment_index += 1
+                experiment_id = f"{chunker.strategy}__{embedder.model_name}__{retriever_conf.id}"
                 experiment_recorder.set_context(
+                    experiment_id=experiment_id,
                     chunker=chunker.strategy,
+                    chunk_size=chunker.chunk_size,
+                    chunk_overlap=chunker.chunk_overlap,
                     embedder=embedder.model_name,
                     retriever=retriever_conf.id,
                     top_k=retriever_conf.top_k,
@@ -109,6 +117,26 @@ def run_experiments(
                 print(f"Chunker: {chunker.strategy} (size={chunker.chunk_size}, overlap={chunker.chunk_overlap})")
                 print(f"Embedder: {embedder.model_name}")
                 print(f"Retriever: {retriever_conf.id} (k={retriever_conf.top_k})")
+
+                # Validate retriever index type
+                # TODO: Implement BM25 and hybrid retrievers
+                # - BM25: Add a BM25Retriever class (e.g., using rank-bm25 or LlamaIndex BM25)
+                # - Hybrid: Combine vector + BM25 results using the alpha parameter from config
+                #   (alpha=1.0 = full vector, alpha=0.0 = full BM25, alpha=0.5 = balanced)
+                if retriever_conf.index != "vector":
+                    raise NotImplementedError(
+                        f"Retriever index type '{retriever_conf.index}' is not implemented. "
+                        f"Currently only 'vector' index is supported. "
+                        f"BM25 and hybrid retrievers are not yet implemented."
+                    )
+
+                # Initialize metrics for this experiment
+                metrics = [
+                    HitRateMetric(),
+                    MRRMetric(),
+                    NDCGMetric(),
+                    PrecisionMetric(),
+                ]
 
                 vector_db = QuadrantDB(
                     collection_name="coffee_test",
@@ -124,27 +152,46 @@ def run_experiments(
 
                     results = vector_db.retrieve(query_embedding, limit=retriever_conf.top_k)
 
+                    # Build retrieved list - just store raw retrieval data
+                    retrieved = []
                     for i, (node, score) in enumerate(results, 1):
+                        # Extract doc_id from node metadata
+                        node_doc_id = node.metadata.get("doc_id", node.metadata.get("document_id"))
+                        
+                        retrieved.append({
+                            "rank": i,
+                            "doc_id": node_doc_id,
+                            "score": float(score)
+                        })
+
                         print(f"\n--- Result {i} (score: {score:.4f}) ---")
-                        print(f"Text: {node.get_content()}")
-                        print(f"Metadata: {node.metadata}")
-                        experiment_recorder.record(
-                            content={
-                                "result_index": i,
-                                "score": score,
-                                "text": node.get_content()[:200] + "...",
-                                "metadata": node.metadata
-                            },
-                            label=f"result_{i}"
-                        )
-                    experiment_recorder.flush()
+                        print(f"Doc ID: {node_doc_id}")
+                        print(f"Text preview: {node.get_content()[:100]}...")
 
-                    # TODO: Logic to evaluate the results
-                    # 1. Check if the result is a valid answer
-                    # 2. Check if the result is a valid answer
-                    # 3. Check if the result is a valid answer
-                    # 4. Check if the result is a valid answer
-
+                    # Store raw retrieval data
+                    experiment_recorder.record(
+                        content={
+                            "question_id": question.chunk_id,
+                            "golden_doc_id": question.doc_id,
+                            "retrieved": retrieved
+                        },
+                        label="retrieval"
+                    )
+                    
+                    # Feed data to metrics (stateful accumulation)
+                    for metric in metrics:
+                        metric.add(question.doc_id, retrieved)
+                
+                # After all questions: compute aggregate metrics and add to context
+                print(f"\n--- Computing Metrics ---")
+                for metric in metrics:
+                    metric_value = metric.compute()
+                    experiment_recorder.current_context[metric.metric_id] = metric_value
+                    print(f"{metric.metric_id}: {metric_value:.4f}")
+                
+                # Flush once per experiment (all questions + aggregate metrics)
+                experiment_recorder.flush()
+                
                 print("Sleeping 3 seconds before the next experiment...")
                 time.sleep(SLEEP_TIME)
         

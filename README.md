@@ -1,4 +1,5 @@
 # Raglab
+
 RAG Lab is a small research framework to test and compare retrieval strategies.
 Instead of building a RAG app, we create a controlled environment where chunkers, embedders, retrievers, and generators can be swapped and evaluated with real metrics.
 The goal is to answer, with data, what actually works best for our documents and questions.
@@ -7,6 +8,7 @@ It’s essentially a retrieval test bench: load a corpus, chunk it in different 
 This helps us understand which configurations truly improve performance before we put anything into production.
 
 #### How
+
 - The system loads a fixed corpus of documents and a small ground-truth QA set.
 - Each document is passed through a selected chunker, producing a collection of chunks with known origins.
 - The chunks are embedded using a chosen embedding model, and those vectors are indexed for retrieval.
@@ -15,3 +17,65 @@ This helps us understand which configurations truly improve performance before w
 - If answer generation is enabled, the retrieved chunks are passed to a generator model, which produces an answer that is scored against the gold answer.
 - The framework repeats this entire process for every configured combination of chunker, embedder, retriever, and generator.
 - All metrics, configurations, and artifacts are stored so different strategies can be compared objectively.
+
+## Supported Retrieval Methods
+
+### Currently Implemented
+
+**Vector Search** (via Qdrant)
+
+- **Metrics supported:** `cosine`, `dot`, `l2`
+- Best for: Dense embeddings from models like nomic-embed-text
+- Strengths: Semantic similarity, captures meaning beyond exact words
+
+### Not Yet Implemented
+
+**BM25 (Keyword-based)**
+
+- Traditional sparse retrieval using term frequency
+- Best for: Exact keyword matches, domain-specific terminology
+- Would complement vector search
+
+**Hybrid (Vector + BM25)**
+
+- Combines semantic and keyword-based retrieval
+- Uses `alpha` parameter to weight between vector (1.0) and BM25 (0.0)
+- Best overall approach for most RAG applications
+
+> **Note:** The config schema includes BM25 and hybrid options, but they will raise `NotImplementedError` until implemented. Jaccard distance is not supported for dense embeddings (use cosine similarity instead).
+
+## Evaluation Metrics
+
+The framework automatically computes four key metrics to evaluate retrieval quality:
+
+### Hit Rate (Recall@k)
+
+**What it answers:** "How often does the retriever find the correct document?"
+
+**Why use it:** It's the most fundamental measure of retrieval success. If the system can't find the relevant document at all, nothing else matters.
+
+**How it's calculated:** For each question, check if the golden document appears anywhere in the top-k retrieved results. Count the hits and divide by total questions. A score of 0.85 means the system found the correct document 85% of the time.
+
+### Mean Reciprocal Rank (MRR)
+
+**What it answers:** "How high is the correct document ranked on average?"
+
+**Why use it:** Finding the right document is important, but finding it quickly is better. MRR penalizes systems that bury relevant results at position 10 instead of position 1.
+
+**How it's calculated:** For each question, if the golden document is found, record one divided by its rank position (rank 1 = 1.0, rank 2 = 0.5, rank 3 = 0.33, etc.). If not found, record zero. Average these values across all questions. Higher MRR means relevant documents appear earlier in results.
+
+### Normalized Discounted Cumulative Gain (NDCG@k)
+
+**What it answers:** "How well does the retriever rank relevant documents overall?"
+
+**Why use it:** It considers the entire ranking quality, not just the first hit. Documents at higher positions contribute more to the score, but all positions matter. This is especially useful when multiple relevant chunks exist.
+
+**How it's calculated:** Each relevant document gets a score based on its position, with higher positions getting more credit. The score is discounted logarithmically by position (rank 2 gets less credit than rank 1, rank 3 even less, etc.). This is normalized against the ideal ranking. A perfect score of 1.0 means the best document is at rank 1.
+
+### Precision@k
+
+**What it answers:** "What fraction of retrieved documents are actually relevant?"
+
+**Why use it:** It measures how much noise is in the results. High precision means most retrieved documents are useful, not just random chunks.
+
+**How it's calculated:** Count how many of the top-k retrieved documents are relevant, then divide by k. In our case with single golden documents, this is either 1/k if the golden document is found, or 0/k if not. Lower values mean more irrelevant results were retrieved.

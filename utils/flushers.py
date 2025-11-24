@@ -2,6 +2,7 @@ from abc import ABC, abstractmethod
 from datetime import datetime
 from pathlib import Path
 from typing import Any, Dict, List
+import json
 
 
 class BaseFlusher(ABC):
@@ -86,3 +87,55 @@ class TxtFlusher(BaseFlusher):
 
             f.write("\n")
 
+
+class JsonFlusher(BaseFlusher):
+    """
+    Flusher that writes experiments to a single JSON file in array format.
+    All experiments are stored in one file for easy migration to SQLite/Parquet.
+    """
+
+    def flush(self, context: Dict[str, Any], entries: List[Dict[str, Any]]):
+        """
+        Append experiment record to JSON array file with atomic write.
+        
+        The file contains an array of experiment records, where each record has:
+        - experiment_id: Unique identifier for this experiment
+        - context: Experiment configuration metadata
+        - created_at: Timestamp when experiment was created
+        - results: Array of evaluation results (one per question)
+        """
+        if not entries:
+            return  # Nothing to write
+
+        # Build experiment record
+        # Note: Aggregate metrics (hit_rate, mrr, ndcg, precision) are already
+        # included in the context, computed by eval.py before flushing
+        experiment_record = {
+            "experiment_id": context.get("experiment_id", "unknown"),
+            "context": context,  # Contains experiment config + aggregate metrics
+            "created_at": datetime.utcnow().isoformat() + "Z",
+            "results": [entry["content"] for entry in entries],
+        }
+
+        # Read existing experiments array (or create empty array)
+        experiments = []
+        if self.output_path.exists():
+            try:
+                with open(self.output_path, 'r', encoding='utf-8') as f:
+                    experiments = json.load(f)
+                    if not isinstance(experiments, list):
+                        experiments = []
+            except (json.JSONDecodeError, IOError):
+                # If file is corrupted or empty, start fresh
+                experiments = []
+
+        # Append new experiment
+        experiments.append(experiment_record)
+
+        # Write atomically using temp file + rename pattern
+        temp_path = self.output_path.with_suffix('.tmp')
+        with open(temp_path, 'w', encoding='utf-8') as f:
+            json.dump(experiments, f, indent=2, ensure_ascii=False)
+
+        # Atomic rename
+        temp_path.replace(self.output_path)

@@ -89,14 +89,12 @@ def main():
     
     # Define paths relative to output directory
     registry_path = output_dir / "experiments_registry.json"
-    runner_log_path = output_dir / "experiment_runner.log"
     
     # Setup logging
     logging.basicConfig(
         level=logging.INFO,
         format='%(asctime)s [%(levelname)s] %(message)s',
         handlers=[
-            logging.FileHandler(runner_log_path),
             logging.StreamHandler()
         ]
     )
