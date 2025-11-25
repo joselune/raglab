@@ -124,9 +124,10 @@ def test_precision_computation():
         {"rank": 1, "doc_id": "doc_c", "score": 0.9}
     ])
     
-    # Mean Precision = (0.2 + 0.0 + 0.2) / 3 ≈ 0.133
+    # Mean Precision = (0.2 + 0.0 + 1.0) / 3 = 0.4
+    # Note: Q2 has 2 docs (0/2=0.0), Q3 has 1 doc (1/1=1.0) - uses actual count, not k
     result = metric.compute()
-    expected = (0.2 + 0.0 + 1.0) / 3  # Note: Q3 has only 1 doc, so precision = 1/1 = 1.0
+    expected = (0.2 + 0.0 + 1.0) / 3
     assert abs(result - expected) < 0.01
 
 

@@ -2,6 +2,7 @@ import logging
 import time
 from typing import List
 
+from tqdm import tqdm
 from llama_index.core.schema import BaseNode
 from llama_index.embeddings.ollama import OllamaEmbedding
 
@@ -90,37 +91,55 @@ class OllamaEmbedder(BaseEmbedder):
         if _VERBOSE_LOGGING:
             logging.info(f"Embedding {total} documents with adaptive throttling")
         
-        for idx, node in enumerate(nodes):
-            # get_content with metadata_mode="embed" ensures we embed what we expect
-            text_to_embed = node.get_content(metadata_mode="embed")
-            
-            # SAFEGUARD: Validate chunk size using base class method
-            is_valid, processed_text = self.validate_chunk_size(text_to_embed, idx, total)
-            
-            if not is_valid:
-                # Track skipped chunk for reporting
-                skipped_chunks.append({
-                    'node_id': node.node_id,
-                    'length': len(text_to_embed),
-                    'estimated_tokens': len(text_to_embed) / 2.5
-                })
-                continue
-            
-            # Use the processed text (original or truncated)
-            text_to_embed = processed_text
-            
-            # Use retry wrapper for embedding
-            embedding = self._embed_with_retry(text_to_embed)
-            node.embedding = embedding
-            
-            # Adaptive delay based on text length to prevent server overload
-            # Larger texts require more processing and longer recovery time
-            if idx < total - 1:  # Don't sleep after last item
-                text_length = len(text_to_embed)
-                if text_length > LARGE_CHUNK_THRESHOLD:
-                    time.sleep(LARGE_CHUNK_DELAY)
-                else:
-                    time.sleep(NORMAL_CHUNK_DELAY)
+        # Use tqdm for progress tracking - only show for larger batches
+        show_progress = total > 10
+        
+        with tqdm(
+            enumerate(nodes), 
+            total=total,
+            desc="Embedding chunks",
+            disable=not show_progress,
+            position=2,
+            leave=False
+        ) as pbar:
+            for idx, node in pbar:
+                # get_content with metadata_mode="embed" ensures we embed what we expect
+                text_to_embed = node.get_content(metadata_mode="embed")
+                
+                # Update progress bar with chunk size info
+                if show_progress:
+                    pbar.set_postfix({
+                        'chars': len(text_to_embed),
+                        'skipped': len(skipped_chunks)
+                    })
+                
+                # SAFEGUARD: Validate chunk size using base class method
+                is_valid, processed_text = self.validate_chunk_size(text_to_embed, idx, total)
+                
+                if not is_valid:
+                    # Track skipped chunk for reporting
+                    skipped_chunks.append({
+                        'node_id': node.node_id,
+                        'length': len(text_to_embed),
+                        'estimated_tokens': len(text_to_embed) / 2.5
+                    })
+                    continue
+                
+                # Use the processed text (original or truncated)
+                text_to_embed = processed_text
+                
+                # Use retry wrapper for embedding
+                embedding = self._embed_with_retry(text_to_embed)
+                node.embedding = embedding
+                
+                # Adaptive delay based on text length to prevent server overload
+                # Larger texts require more processing and longer recovery time
+                if idx < total - 1:  # Don't sleep after last item
+                    text_length = len(text_to_embed)
+                    if text_length > LARGE_CHUNK_THRESHOLD:
+                        time.sleep(LARGE_CHUNK_DELAY)
+                    else:
+                        time.sleep(NORMAL_CHUNK_DELAY)
         
         # Report skipped chunks using base class method
         self.report_skipped_chunks(skipped_chunks, total)

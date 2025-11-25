@@ -62,8 +62,8 @@ pipeline:
     embedders:
       - provider: "ollama"
         model: "nomic-embed-text"
-      # - provider: "ollama"
-      #   model: "embeddinggemma"
+      - provider: "ollama"
+        model: "embeddinggemma"
 
     retrievers:
       # Vector-based retrievers (different similarity metrics)

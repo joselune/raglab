@@ -5,6 +5,7 @@ from copy import deepcopy
 from pathlib import Path
 from typing import Any, Dict, List, Tuple
 
+from tqdm import tqdm
 from llama_index.core.schema import BaseNode
 
 from evaluation.quadrant_db import QuadrantDB
@@ -79,8 +80,6 @@ def run_experiments(
     Generates and iterates through all experimental combinations of chunker, embedder, and retriever.
     """
     total_runs = len(chunkers) * len(embedders) * len(retriever_configs)
-    print(f"Queued {total_runs} experimental combinations.")
-
     corpus = IngestionPipeline.load(corpus_path)
     golden_qa = GoldenQACorpus.load(golden_qa_path)
 
@@ -90,112 +89,127 @@ def run_experiments(
     )
     chunk_cache: Dict[ChunkKey, List[BaseNode]] = {}
     embed_cache: Dict[EmbedKey, List[BaseNode]] = {}
-    experiment_index = 0
 
-    for chunker in chunkers:
-        chunk_key, chunked_nodes = _chunk_once(chunker, corpus.documents, chunk_cache)
+    # Create main progress bar for all experiments
+    with tqdm(total=total_runs, desc="Experiments", position=0, leave=True) as pbar_exp:
+        for chunker in chunkers:
+            chunk_key, chunked_nodes = _chunk_once(chunker, corpus.documents, chunk_cache)
 
-        for embedder in embedders:
-            embedded_nodes = _embed_once(chunk_key, embedder, chunked_nodes, embed_cache)
+            for embedder in embedders:
+                embedded_nodes = _embed_once(chunk_key, embedder, chunked_nodes, embed_cache)
 
-            for retriever_conf in retriever_configs:
-                experiment_index += 1
-                experiment_id = f"{chunker.strategy}__{embedder.model_name}__{retriever_conf.id}"
-                experiment_recorder.set_context(
-                    experiment_id=experiment_id,
-                    chunker=chunker.strategy,
-                    chunk_size=chunker.chunk_size,
-                    chunk_overlap=chunker.chunk_overlap,
-                    embedder=embedder.model_name,
-                    retriever=retriever_conf.id,
-                    top_k=retriever_conf.top_k,
-                    metric=retriever_conf.metric,
-                    index=retriever_conf.index,
-                )
-
-                print(f"--- Running Experiment {experiment_index}/{total_runs} ---")
-                print(f"Chunker: {chunker.strategy} (size={chunker.chunk_size}, overlap={chunker.chunk_overlap})")
-                print(f"Embedder: {embedder.model_name}")
-                print(f"Retriever: {retriever_conf.id} (k={retriever_conf.top_k})")
-
-                # Validate retriever index type
-                # TODO: Implement BM25 and hybrid retrievers
-                # - BM25: Add a BM25Retriever class (e.g., using rank-bm25 or LlamaIndex BM25)
-                # - Hybrid: Combine vector + BM25 results using the alpha parameter from config
-                #   (alpha=1.0 = full vector, alpha=0.0 = full BM25, alpha=0.5 = balanced)
-                if retriever_conf.index != "vector":
-                    raise NotImplementedError(
-                        f"Retriever index type '{retriever_conf.index}' is not implemented. "
-                        f"Currently only 'vector' index is supported. "
-                        f"BM25 and hybrid retrievers are not yet implemented."
-                    )
-
-                # Initialize metrics for this experiment
-                metrics = [
-                    HitRateMetric(),
-                    MRRMetric(),
-                    NDCGMetric(),
-                    PrecisionMetric(),
-                ]
-
-                vector_db = QuadrantDB(
-                    collection_name="coffee_test",
-                    vector_size=embedder.dimensions,
-                    metric=retriever_conf.metric,
-                )
-
-                vector_db.add(embedded_nodes)
-
-                for question in golden_qa.qa_pairs:
-                    query = question.question
-                    query_embedding = embedder.embed_query(query)
-
-                    results = vector_db.retrieve(query_embedding, limit=retriever_conf.top_k)
-
-                    # Build retrieved list - just store raw retrieval data
-                    retrieved = []
-                    for i, (node, score) in enumerate(results, 1):
-                        # Extract doc_id from node metadata
-                        node_doc_id = node.metadata.get("doc_id", node.metadata.get("document_id"))
-                        
-                        retrieved.append({
-                            "rank": i,
-                            "doc_id": node_doc_id,
-                            "score": float(score)
-                        })
-
-                        print(f"\n--- Result {i} (score: {score:.4f}) ---")
-                        print(f"Doc ID: {node_doc_id}")
-                        print(f"Text preview: {node.get_content()[:100]}...")
-
-                    # Store raw retrieval data
-                    experiment_recorder.record(
-                        content={
-                            "question_id": question.chunk_id,
-                            "golden_doc_id": question.doc_id,
-                            "retrieved": retrieved
-                        },
-                        label="retrieval"
+                for retriever_conf in retriever_configs:
+                    experiment_id = f"{chunker.strategy}__{embedder.model_name}__{retriever_conf.id}"
+                    
+                    # Update progress bar description with current experiment
+                    pbar_exp.set_description(
+                        f"Exp: {chunker.strategy}|{embedder.model_name}|{retriever_conf.id}"
                     )
                     
-                    # Feed data to metrics (stateful accumulation)
+                    experiment_recorder.set_context(
+                        experiment_id=experiment_id,
+                        chunker=chunker.strategy,
+                        chunk_size=chunker.chunk_size,
+                        chunk_overlap=chunker.chunk_overlap,
+                        embedder=embedder.model_name,
+                        retriever=retriever_conf.id,
+                        top_k=retriever_conf.top_k,
+                        metric=retriever_conf.metric,
+                        index=retriever_conf.index,
+                    )
+                    
+                    # Start timer for experiment duration
+                    experiment_start_time = time.time()
+
+                    # Validate retriever index type
+                    # TODO: Implement BM25 and hybrid retrievers
+                    # - BM25: Add a BM25Retriever class (e.g., using rank-bm25 or LlamaIndex BM25)
+                    # - Hybrid: Combine vector + BM25 results using the alpha parameter from config
+                    #   (alpha=1.0 = full vector, alpha=0.0 = full BM25, alpha=0.5 = balanced)
+                    if retriever_conf.index != "vector":
+                        raise NotImplementedError(
+                            f"Retriever index type '{retriever_conf.index}' is not implemented. "
+                            f"Currently only 'vector' index is supported. "
+                            f"BM25 and hybrid retrievers are not yet implemented."
+                        )
+
+                    # Initialize metrics for this experiment
+                    metrics = [
+                        HitRateMetric(),
+                        MRRMetric(),
+                        NDCGMetric(),
+                        PrecisionMetric(),
+                    ]
+
+                    vector_db = QuadrantDB(
+                        collection_name="coffee_test",
+                        vector_size=embedder.dimensions,
+                        metric=retriever_conf.metric,
+                    )
+
+                    vector_db.add(embedded_nodes)
+
+                    # Create nested progress bar for questions
+                    with tqdm(
+                        golden_qa.qa_pairs, 
+                        desc="Questions", 
+                        position=1, 
+                        leave=False
+                    ) as pbar_questions:
+                        for question in pbar_questions:
+                            query = question.question
+                            query_embedding = embedder.embed_query(query)
+
+                            results = vector_db.retrieve(query_embedding, limit=retriever_conf.top_k)
+
+                            # Build retrieved list - just store raw retrieval data
+                            retrieved = []
+                            for i, (node, score) in enumerate(results, 1):
+                                # Extract doc_id from node metadata
+                                node_doc_id = node.metadata.get("doc_id", node.metadata.get("document_id"))
+                                
+                                retrieved.append({
+                                    "rank": i,
+                                    "doc_id": node_doc_id,
+                                    "score": float(score)
+                                })
+
+                            # Store raw retrieval data
+                            experiment_recorder.record(
+                                content={
+                                    "question_id": question.chunk_id,
+                                    "golden_doc_id": question.doc_id,
+                                    "retrieved": retrieved
+                                },
+                                label="retrieval"
+                            )
+                            
+                            # Feed data to metrics (stateful accumulation)
+                            for metric in metrics:
+                                metric.add(question.doc_id, retrieved)
+                    
+                    # After all questions: compute aggregate metrics and add to context
+                    tqdm.write(f"\n=== Metrics for {experiment_id} ===")
                     for metric in metrics:
-                        metric.add(question.doc_id, retrieved)
-                
-                # After all questions: compute aggregate metrics and add to context
-                print(f"\n--- Computing Metrics ---")
-                for metric in metrics:
-                    metric_value = metric.compute()
-                    experiment_recorder.current_context[metric.metric_id] = metric_value
-                    print(f"{metric.metric_id}: {metric_value:.4f}")
-                
-                # Flush once per experiment (all questions + aggregate metrics)
-                experiment_recorder.flush()
-                
-                print("Sleeping 3 seconds before the next experiment...")
-                time.sleep(SLEEP_TIME)
+                        metric_value = metric.compute()
+                        experiment_recorder.current_context[metric.metric_id] = metric_value
+                        tqdm.write(f"{metric.metric_id}: {metric_value:.4f}")
+                    
+                    # Calculate and add experiment duration to context
+                    duration_seconds = time.time() - experiment_start_time
+                    experiment_recorder.current_context["duration_seconds"] = round(duration_seconds, 2)
+                    tqdm.write(f"duration: {duration_seconds:.2f}s")
+                    
+                    # Flush once per experiment (all questions + aggregate metrics)
+                    experiment_recorder.flush()
+                    
+                    # Update main progress bar
+                    pbar_exp.update(1)
+                    
+                    # Sleep between experiments
+                    time.sleep(SLEEP_TIME)
         
-    print("All experiments completed.")
+    print("\n✓ All experiments completed.")
 
 def run_single_experiment(
     chunker_id: str,
