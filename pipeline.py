@@ -1,4 +1,5 @@
 import os
+import random
 from pathlib import Path
 
 from ingest.ingestion_pipeline import IngestionPipeline
@@ -61,13 +62,23 @@ def main():
     if config.generation.llm_provider != "ollama":
         raise ValueError(f"Unsupported LLM provider: {config.generation.llm_provider}. Only 'ollama' is supported.")
 
-    llm = OllamaLLM(model=config.generation.llm_name)
+    llm = OllamaLLM(
+        model=config.generation.llm_name,
+        max_tokens=config.generation.max_tokens,
+        temperature=config.generation.temperature
+    )
 
     print("Initializing Golden QA Generator...")
     golden_qa_generator = GoldenQAGenerator(llm)
 
     system_prompt = SystemPromptLoader.load(config.generation.system_prompt)
     
+    # Apply shuffle if seed is provided
+    if config.generation.shuffle_seed is not None:
+        print(f"Shuffling chunks with seed {config.generation.shuffle_seed}...")
+        random.seed(config.generation.shuffle_seed)
+        random.shuffle(nodes)
+
     # Apply sample size limit if specified
     generation_nodes = nodes
     if config.generation.sample_size is not None:

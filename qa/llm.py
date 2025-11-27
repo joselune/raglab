@@ -12,7 +12,8 @@ class OllamaLLM(BaseLLM):
         self, 
         model: str = "llama3", 
         host: Optional[str] = "http://localhost:11434", 
-        temperature: float = 0.7
+        temperature: float = 0.7,
+        max_tokens: Optional[int] = None
     ) -> None:
         """
         Initialize the Ollama LLM wrapper.
@@ -21,10 +22,12 @@ class OllamaLLM(BaseLLM):
             model: The name of the model to use (default: "llama3").
             host: The host URL of the Ollama server (optional).
             temperature: The temperature for generation (default: 0.7).
+            max_tokens: Maximum tokens to generate (optional, prevents runaway generation).
         """
         self.model = model
         self.host = host
         self.temperature = temperature
+        self.max_tokens = max_tokens
         
         # Configure client if host is provided, otherwise use default environment config
         if self.host:
@@ -46,6 +49,8 @@ class OllamaLLM(BaseLLM):
         options = {
             "temperature": self.temperature
         }
+        if self.max_tokens:
+            options["num_predict"] = self.max_tokens
         
         response = self.client.generate(
             model=self.model,
@@ -71,6 +76,8 @@ class OllamaLLM(BaseLLM):
         options = {
             "temperature": self.temperature
         }
+        if self.max_tokens:
+            options["num_predict"] = self.max_tokens
         
         response = self.client.generate(
             model=self.model,

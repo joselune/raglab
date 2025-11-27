@@ -31,6 +31,9 @@ class GenerationConfig(BaseModel):
     qa_output: str
     enabled: bool = True
     sample_size: Optional[int] = None
+    shuffle_seed: Optional[int] = None
+    max_tokens: Optional[int] = None
+    temperature: Optional[float] = 0.7
 
 
 class EvalChunkerConfig(BaseModel):

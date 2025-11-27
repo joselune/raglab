@@ -1,9 +1,10 @@
 import gc
 import logging
+import shutil
 import time
 from copy import deepcopy
 from pathlib import Path
-from typing import Any, Dict, List, Tuple
+from typing import Any, Dict, List, Optional, Tuple
 
 from tqdm import tqdm
 from llama_index.core.schema import BaseNode
@@ -74,7 +75,8 @@ def run_experiments(
     chunkers: List[LlamaIndexChunker],
     embedders: List[OllamaEmbedder],
     retriever_configs: List[EvalRetrieverConfig],
-    evaluation_settings: EvaluationSettingsConfig
+    evaluation_settings: EvaluationSettingsConfig,
+    config_path: Optional[str] = None
 ):
     """
     Generates and iterates through all experimental combinations of chunker, embedder, and retriever.
@@ -210,6 +212,15 @@ def run_experiments(
                     time.sleep(SLEEP_TIME)
         
     print("\n✓ All experiments completed.")
+    
+    # Copy config file to experiments folder for reproducibility
+    if config_path:
+        config_source = Path(config_path)
+        if config_source.exists():
+            output_folder = Path(golden_qa_path).parent
+            config_dest = output_folder / config_source.name
+            shutil.copy2(config_source, config_dest)
+            print(f"✓ Config copied to {config_dest}")
 
 def run_single_experiment(
     chunker_id: str,
@@ -299,7 +310,8 @@ def run_single_experiment(
             chunkers=chunkers,
             embedders=embedders,
             retriever_configs=retrievers,
-            evaluation_settings=eval_config.evaluation
+            evaluation_settings=eval_config.evaluation,
+            config_path=config_path
         )
     finally:
         # Cleanup: explicitly delete embedder and force garbage collection

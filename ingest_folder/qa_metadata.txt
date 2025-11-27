@@ -1,5 +1,0 @@
-not found questions: 41
-found questions: 932
-total: 973
-Saved 932 QA pairs to golden_qa.jsonl
-Golden QA generation complete.  
