@@ -139,3 +139,97 @@ class JsonFlusher(BaseFlusher):
 
         # Atomic rename
         temp_path.replace(self.output_path)
+
+
+class TokenFlusher(BaseFlusher):
+    """
+    Flusher for token usage data.
+    
+    Maintains a JSON structure with:
+    - runs: Array of token usage records
+    - summary: Aggregated statistics (by_stage, by_model, totals)
+    
+    Summary is recomputed on each flush to ensure consistency.
+    """
+
+    def flush(self, context: Dict[str, Any], entries: List[Dict[str, Any]]):
+        """
+        Append token usage entries and update summary.
+        
+        Args:
+            context: Unused for token tracking (kept for interface compatibility)
+            entries: List of token run records (as dicts)
+        """
+        if not entries:
+            return
+
+        # Load existing data or initialize
+        data = {"runs": [], "summary": {}}
+        if self.output_path.exists():
+            try:
+                with open(self.output_path, 'r', encoding='utf-8') as f:
+                    data = json.load(f)
+                    if not isinstance(data, dict):
+                        data = {"runs": [], "summary": {}}
+            except (json.JSONDecodeError, IOError):
+                data = {"runs": [], "summary": {}}
+
+        # Append new runs
+        data["runs"].extend(entries)
+
+        # Recompute summary
+        data["summary"] = self._compute_summary(data["runs"])
+
+        # Atomic write
+        temp_path = self.output_path.with_suffix('.tmp')
+        with open(temp_path, 'w', encoding='utf-8') as f:
+            json.dump(data, f, indent=2, ensure_ascii=False)
+        temp_path.replace(self.output_path)
+
+    def _compute_summary(self, runs: List[Dict[str, Any]]) -> Dict[str, Any]:
+        """
+        Compute aggregated summary from all runs.
+        
+        Returns:
+            Dictionary with by_stage, by_model, total_tokens, total_cost, last_updated
+        """
+        by_stage: Dict[str, Dict[str, Any]] = {}
+        by_model: Dict[str, Dict[str, Any]] = {}
+        total_tokens = 0
+        total_cost = 0.0
+
+        for run in runs:
+            stage = run.get("stage", "unknown")
+            model = run.get("model", "unknown")
+            
+            # Calculate tokens based on stage
+            if stage == "generation":
+                tokens = run.get("prompt", 0) + run.get("completion", 0)
+            else:
+                tokens = run.get("corpus_tokens", 0) + run.get("query_tokens", 0)
+            
+            cost = run.get("cost", 0.0)
+            total_tokens += tokens
+            total_cost += cost
+
+            # Aggregate by stage
+            if stage not in by_stage:
+                by_stage[stage] = {"tokens": 0, "cost": 0.0, "runs": 0}
+            by_stage[stage]["tokens"] += tokens
+            by_stage[stage]["cost"] += cost
+            by_stage[stage]["runs"] += 1
+
+            # Aggregate by model
+            if model not in by_model:
+                by_model[model] = {"tokens": 0, "cost": 0.0, "runs": 0}
+            by_model[model]["tokens"] += tokens
+            by_model[model]["cost"] += cost
+            by_model[model]["runs"] += 1
+
+        return {
+            "by_stage": by_stage,
+            "by_model": by_model,
+            "total_tokens": total_tokens,
+            "total_cost": round(total_cost, 6),
+            "last_updated": datetime.utcnow().isoformat() + "Z"
+        }

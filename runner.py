@@ -18,10 +18,11 @@ from pathlib import Path
 
 from utils.experiment_registry import ExperimentRegistry
 from utils.pipeline_config_loader import PipelineConfigLoader
+from utils.pricing import PricingConfig
 
 
 # Configuration
-CONFIG_PATH = "pipeline_config.yaml"
+DEFAULT_CONFIG_PATH = "pipeline_config.yaml"
 COOLDOWN_SECONDS = 5  # Seconds to wait between experiments for Ollama recovery
 
 
@@ -63,7 +64,7 @@ def run_worker(experiment_id: str, chunker_id: str, embedder_model: str, config_
         # Import eval module here to ensure fresh imports
         from eval import run_single_experiment
         
-        # Run the experiment
+        # Run the experiment (token recorder is created inside run_single_experiment)
         run_single_experiment(chunker_id, embedder_model, config_path)
         
         logging.info("Experiment completed successfully")
@@ -73,11 +74,14 @@ def run_worker(experiment_id: str, chunker_id: str, embedder_model: str, config_
         raise
 
 
-def main():
+def main(config_path: str = None):
     """Main orchestration loop."""
+    if config_path is None:
+        config_path = DEFAULT_CONFIG_PATH
+    
     # Load config to determine output directory
     try:
-        config = PipelineConfigLoader.load(CONFIG_PATH)
+        config = PipelineConfigLoader.load(config_path)
     except Exception as e:
         print(f"Failed to load configuration: {e}")
         sys.exit(1)
@@ -89,6 +93,11 @@ def main():
     
     # Define paths relative to output directory
     registry_path = output_dir / "experiments_registry.json"
+    pricing_path = output_dir / "pricing.json"
+    token_usage_path = output_dir / "token_usage.json"
+    
+    # Ensure pricing.json exists before workers start (for consistency)
+    PricingConfig.load_or_create(pricing_path)
     
     # Setup logging
     logging.basicConfig(
@@ -102,17 +111,19 @@ def main():
     logging.info("=" * 70)
     logging.info("EXPERIMENT RUNNER - Process Isolation Mode")
     logging.info("=" * 70)
-    logging.info(f"Config: {CONFIG_PATH}")
+    logging.info(f"Config: {config_path}")
     logging.info(f"Output directory: {output_dir}")
     logging.info(f"Registry: {registry_path}")
+    logging.info(f"Pricing: {pricing_path}")
+    logging.info(f"Token usage: {token_usage_path}")
     logging.info(f"Cooldown: {COOLDOWN_SECONDS}s between experiments")
     logging.info("")
     
     # Initialize or load registry
     if not registry_path.exists():
-        logging.info(f"Registry not found. Generating new registry from {CONFIG_PATH}...")
+        logging.info(f"Registry not found. Generating new registry from {config_path}...")
         try:
-            registry = ExperimentRegistry.from_config(CONFIG_PATH, str(registry_path))
+            registry = ExperimentRegistry.from_config(config_path, str(registry_path))
         except Exception as e:
             logging.error(f"Failed to generate registry: {e}", exc_info=True)
             sys.exit(1)
@@ -167,7 +178,7 @@ def main():
         # Launch in isolated process
         process = multiprocessing.Process(
             target=run_worker,
-            args=(experiment.id, experiment.chunker_id, experiment.embedder_model, CONFIG_PATH, output_dir),
+            args=(experiment.id, experiment.chunker_id, experiment.embedder_model, config_path, output_dir),
             name=f"worker-{experiment.id}"
         )
         
@@ -224,6 +235,7 @@ def main():
     logging.info(f"  Failed: {failed_count}")
     logging.info(f"  Total: {completed_count + failed_count}")
     logging.info(f"  Duration: {total_duration:.1f}s ({total_duration / 60:.1f} minutes)")
+    logging.info(f"  Token usage saved to: {token_usage_path}")
     
     if failed_count > 0:
         logging.warning(f"⚠️  {failed_count} experiment(s) failed. Check logs for details.")
@@ -239,4 +251,3 @@ if __name__ == "__main__":
     # Ensure proper multiprocessing behavior on all platforms
     multiprocessing.set_start_method('spawn', force=True)
     main()
-

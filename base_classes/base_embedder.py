@@ -1,6 +1,6 @@
 import logging
 from abc import ABC, abstractmethod
-from typing import Dict, List, Optional, Tuple
+from typing import Any, Dict, List, Tuple
 
 from llama_index.core.schema import BaseNode
 
@@ -9,9 +9,12 @@ class BaseEmbedder(ABC):
     """
     Abstract base class for all embedders.
     
-    Includes safeguards to prevent crashes from oversized chunks.
+    Includes:
+    - Safeguards to prevent crashes from oversized chunks
+    - Token usage tracking for cost estimation
+    
     All embedders must implement the abstract methods and should
-    use the provided safeguard methods.
+    use the provided safeguard and tracking methods.
     """
 
     def __init__(
@@ -29,6 +32,32 @@ class BaseEmbedder(ABC):
         """
         self.max_safe_chars = max_safe_chars
         self.skip_oversized = skip_oversized
+        
+        # Token usage tracking
+        self._corpus_chars = 0
+        self._corpus_calls = 0
+        self._query_chars = 0
+        self._query_calls = 0
+
+    # ─── Abstract Properties ───
+
+    @property
+    @abstractmethod
+    def model_name(self) -> str:
+        """
+        Returns the model name (e.g., "nomic-embed-text", "text-embedding-3-small").
+        """
+        pass
+
+    @property
+    @abstractmethod
+    def provider_name(self) -> str:
+        """
+        Returns the provider name (e.g., "ollama", "openai").
+        """
+        pass
+
+    # ─── Abstract Methods ───
     
     @abstractmethod
     def embed_documents(self, nodes: List[BaseNode]) -> List[BaseNode]:
@@ -36,7 +65,9 @@ class BaseEmbedder(ABC):
         Generates embeddings for a list of nodes and assigns them to the nodes.
         Returns the updated list of nodes.
         
-        Implementations should use validate_chunk_size() before embedding.
+        Implementations should:
+        - Use validate_chunk_size() before embedding
+        - Call _track_corpus_usage() for each embedded document
         """
         pass
 
@@ -44,6 +75,8 @@ class BaseEmbedder(ABC):
     def embed_query(self, query: str) -> List[float]:
         """
         Generates an embedding for a query string.
+        
+        Implementations should call _track_query_usage() for each query.
         """
         pass
 
@@ -54,6 +87,87 @@ class BaseEmbedder(ABC):
         Returns the dimension of the embeddings.
         """
         pass
+
+    # ─── Token Usage Tracking ───
+
+    def _estimate_tokens(self, chars: int) -> int:
+        """
+        Estimate token count from character count.
+        
+        Default is chars // 4 (roughly 4 chars per token for English).
+        Subclasses can override with provider-specific estimation.
+        """
+        return chars // 4
+
+    def _track_corpus_usage(self, chars: int):
+        """
+        Track corpus embedding usage. Call this for each document embedded.
+        
+        Args:
+            chars: Number of characters in the embedded text
+        """
+        self._corpus_chars += chars
+        self._corpus_calls += 1
+
+    def _track_query_usage(self, chars: int):
+        """
+        Track query embedding usage. Call this for each query embedded.
+        
+        Args:
+            chars: Number of characters in the query
+        """
+        self._query_chars += chars
+        self._query_calls += 1
+
+    def reset_usage(self):
+        """Reset all usage counters."""
+        self._corpus_chars = 0
+        self._corpus_calls = 0
+        self._query_chars = 0
+        self._query_calls = 0
+
+    @staticmethod
+    def empty_usage() -> Dict[str, Any]:
+        """
+        Returns an empty/default usage structure.
+        
+        Use this instead of hardcoding default values elsewhere.
+        """
+        return {
+            "corpus_tokens": 0,
+            "corpus_calls": 0,
+            "query_tokens": 0,
+            "query_calls": 0,
+            "total_tokens": 0,
+            "total_calls": 0
+        }
+
+    def get_usage(self) -> Dict[str, Any]:
+        """
+        Get current token usage statistics.
+        
+        Returns:
+            Dict with corpus and query statistics:
+            - corpus_tokens: Estimated tokens for corpus embeddings
+            - corpus_calls: Number of corpus embedding API calls
+            - query_tokens: Estimated tokens for query embeddings
+            - query_calls: Number of query embedding API calls
+            - total_tokens: Total estimated tokens
+            - total_calls: Total API calls
+        """
+        corpus_tokens = self._estimate_tokens(self._corpus_chars)
+        query_tokens = self._estimate_tokens(self._query_chars)
+        
+        return {
+            "corpus_tokens": corpus_tokens,
+            "corpus_calls": self._corpus_calls,
+            "query_tokens": query_tokens,
+            "query_calls": self._query_calls,
+            "total_tokens": corpus_tokens + query_tokens,
+            "total_calls": self._corpus_calls + self._query_calls
+        }
+
+    # ─── Safeguards ───
     
     def validate_chunk_size(self, text: str, chunk_idx: int = 0, total: int = 0) -> Tuple[bool, str]:
         """

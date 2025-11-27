@@ -3,8 +3,8 @@ pipeline:
     verbose: true
 
   ingestion:
-    raw_corpus_location: "/Users/joseluna/xgeeks/experiments/datasets/programming_db"
-    raw_corpus_output: "_programming_lang_experiment/code_programming.jsonl"
+    raw_corpus_location: "/Users/joseluna/xgeeks/experiments/datasets/papers_db"
+    raw_corpus_output: "_papers_experiment/papers.jsonl"
     save_corpus: true
 
   chunking:
@@ -19,30 +19,30 @@ pipeline:
     enabled: true
     llm_provider: "ollama"
     llm_name: "gemma3:4b"
-    system_prompt: "generate_qa_code"
-    qa_output: "_programming_lang_experiment/golden_qa_code.jsonl"
+    system_prompt: "generate_paper_experiment_qa"
+    qa_output: "_papers_experiment/golden_qa_papers.jsonl"
     # sample_size: 300
     # shuffle_seed: 42
     max_tokens: 512
-    temperature: 0.7
+    temperature: 0.8
 
   evaluation:
     chunkers:
       # Sentence-based chunkers (character-based with sentence boundaries)
-      - id: "sentence_128_0"
-        kind: "sentence"
-        chunk_size: 128
-        chunk_overlap: 0
+      # - id: "sentence_128_0"
+      #   kind: "sentence"
+      #   chunk_size: 128
+      #   chunk_overlap: 0
       - id: "sentence_256_64"
         kind: "sentence"
         chunk_size: 256
         chunk_overlap: 64
 
       # Token-based chunkers
-      - id: "token_128_32"
-        kind: "token"
-        chunk_size: 128
-        chunk_overlap: 32
+      # - id: "token_128_32"
+      #   kind: "token"
+      #   chunk_size: 128
+      #   chunk_overlap: 32
       - id: "token_256_64"
         kind: "token"
         chunk_size: 256
@@ -51,11 +51,11 @@ pipeline:
       # Window-based chunkers (sentence window approach)
       # Note: window_size controls number of sentences per chunk
       # Keep low (2-3) to avoid exceeding Ollama's embedding limits
-      - id: "window_2"
-        kind: "window"
-        chunk_size: 256 # Not used by window chunker
-        chunk_overlap: 0 # Not used by window chunker
-        window_size: 2
+      # - id: "window_2"
+      #   kind: "window"
+      #   chunk_size: 256 # Not used by window chunker
+      #   chunk_overlap: 0 # Not used by window chunker
+      #   window_size: 2
       - id: "window_3"
         kind: "window"
         chunk_size: 256 # Not used by window chunker
@@ -65,8 +65,8 @@ pipeline:
     embedders:
       - provider: "ollama"
         model: "nomic-embed-text"
-      - provider: "ollama"
-        model: "embeddinggemma"
+      # - provider: "ollama"
+      #   model: "embeddinggemma"
 
     retrievers:
       # Vector-based retrievers (different similarity metrics)
@@ -74,7 +74,7 @@ pipeline:
       - id: "vector_cosine_k20"
         index: "vector"
         metric: "cosine"
-        top_k: 20
+        top_k: 5
       - id: "vector_dot_k10"
         index: "vector"
         metric: "dot"
@@ -82,7 +82,7 @@ pipeline:
       - id: "vector_l2_k10"
         index: "vector"
         metric: "l2"
-        top_k: 10
+        top_k: 5
 
       # BM25 retriever (keyword-based) - NOT YET IMPLEMENTED
       # Will raise NotImplementedError until BM25 retriever is added

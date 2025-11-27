@@ -16,11 +16,14 @@ from evaluation.ndcg_metric import NDCGMetric
 from evaluation.precision_metric import PrecisionMetric
 from ingest.ingestion_pipeline import IngestionPipeline
 from ingest.llama_chunker import LlamaIndexChunker
+from base_classes.base_embedder import BaseEmbedder
 from evaluation.ollama_embedder import OllamaEmbedder
 from qa.qa_data import GoldenQACorpus
 from utils.experiment_recorder import ExperimentRecorder
-from utils.flushers import JsonFlusher
+from utils.flushers import JsonFlusher, TokenFlusher
 from utils.pipeline_config_loader import EvalRetrieverConfig, PipelineConfigLoader, ConfigError, EvaluationSettingsConfig
+from utils.pricing import PricingConfig
+from utils.token_recorder import TokenRecorder
 
 
 # Sleep time between retriever tests
@@ -29,6 +32,7 @@ SLEEP_TIME = 3  # Seconds between retriever configurations
 
 ChunkKey = Tuple[str, str, int, int, int]
 EmbedKey = Tuple[ChunkKey, str]
+
 
 def _chunk_once(
     chunker: LlamaIndexChunker,
@@ -57,17 +61,26 @@ def _embed_once(
     embedder: OllamaEmbedder,
     nodes: List[BaseNode],
     cache: Dict[EmbedKey, List[BaseNode]],
-) -> List[BaseNode]:
+    corpus_usage_cache: Dict[EmbedKey, Dict[str, int]],
+) -> Tuple[List[BaseNode], Dict[str, int]]:
     """
     Returns cached embeddings for a (chunker, embedder) pair, embedding only once per pair.
+    Also returns corpus usage stats (from cache if already embedded).
     """
     embed_key: EmbedKey = (chunk_key, embedder.model_name)
 
     if embed_key not in cache:
+        # Reset usage before embedding corpus
+        embedder.reset_usage()
+        
         nodes_to_embed = deepcopy(nodes)
         cache[embed_key] = embedder.embed_documents(nodes_to_embed)
+        
+        # Capture corpus usage
+        corpus_usage_cache[embed_key] = embedder.get_usage()
 
-    return cache[embed_key]
+    return cache[embed_key], corpus_usage_cache.get(embed_key, BaseEmbedder.empty_usage())
+
 
 def run_experiments(
     corpus_path: str,
@@ -76,7 +89,8 @@ def run_experiments(
     embedders: List[OllamaEmbedder],
     retriever_configs: List[EvalRetrieverConfig],
     evaluation_settings: EvaluationSettingsConfig,
-    config_path: Optional[str] = None
+    config_path: Optional[str] = None,
+    token_recorder: Optional[TokenRecorder] = None
 ):
     """
     Generates and iterates through all experimental combinations of chunker, embedder, and retriever.
@@ -91,6 +105,7 @@ def run_experiments(
     )
     chunk_cache: Dict[ChunkKey, List[BaseNode]] = {}
     embed_cache: Dict[EmbedKey, List[BaseNode]] = {}
+    corpus_usage_cache: Dict[EmbedKey, Dict[str, int]] = {}
 
     # Create main progress bar for all experiments
     with tqdm(total=total_runs, desc="Experiments", position=0, leave=True) as pbar_exp:
@@ -98,7 +113,9 @@ def run_experiments(
             chunk_key, chunked_nodes = _chunk_once(chunker, corpus.documents, chunk_cache)
 
             for embedder in embedders:
-                embedded_nodes = _embed_once(chunk_key, embedder, chunked_nodes, embed_cache)
+                embedded_nodes, corpus_usage = _embed_once(
+                    chunk_key, embedder, chunked_nodes, embed_cache, corpus_usage_cache
+                )
 
                 for retriever_conf in retriever_configs:
                     experiment_id = f"{chunker.strategy}__{embedder.model_name}__{retriever_conf.id}"
@@ -122,6 +139,9 @@ def run_experiments(
                     
                     # Start timer for experiment duration
                     experiment_start_time = time.time()
+                    
+                    # Reset embedder usage for query tracking
+                    embedder.reset_usage()
 
                     # Validate retriever index type
                     # TODO: Implement BM25 and hybrid retrievers
@@ -190,6 +210,26 @@ def run_experiments(
                             for metric in metrics:
                                 metric.add(question.doc_id, retrieved)
                     
+                    # Get query usage after questions loop
+                    query_usage = embedder.get_usage()
+                    
+                    # Record token usage if recorder is provided
+                    if token_recorder:
+                        token_recorder.record_embedding(
+                            id=experiment_id,
+                            provider=embedder.provider_name,
+                            model=embedder.model_name,
+                            corpus_tokens=corpus_usage["corpus_tokens"],
+                            corpus_calls=corpus_usage["corpus_calls"],
+                            query_tokens=query_usage["query_tokens"],
+                            query_calls=query_usage["query_calls"],
+                            experiment_id=experiment_id
+                        )
+                        
+                        # Add token summary to experiment context
+                        token_summary = token_recorder.get_summary_for_experiment(experiment_id)
+                        experiment_recorder.current_context.update(token_summary)
+                    
                     # After all questions: compute aggregate metrics and add to context
                     tqdm.write(f"\n=== Metrics for {experiment_id} ===")
                     for metric in metrics:
@@ -202,6 +242,11 @@ def run_experiments(
                     experiment_recorder.current_context["duration_seconds"] = round(duration_seconds, 2)
                     tqdm.write(f"duration: {duration_seconds:.2f}s")
                     
+                    # Log token usage
+                    if token_recorder:
+                        total_tokens = corpus_usage["corpus_tokens"] + query_usage["query_tokens"]
+                        tqdm.write(f"tokens: {total_tokens:,} (corpus: {corpus_usage['corpus_tokens']:,}, queries: {query_usage['query_tokens']:,})")
+                    
                     # Flush once per experiment (all questions + aggregate metrics)
                     experiment_recorder.flush()
                     
@@ -210,6 +255,10 @@ def run_experiments(
                     
                     # Sleep between experiments
                     time.sleep(SLEEP_TIME)
+    
+    # Flush token recorder at end
+    if token_recorder:
+        token_recorder.flush()
         
     print("\n✓ All experiments completed.")
     
@@ -222,10 +271,12 @@ def run_experiments(
             shutil.copy2(config_source, config_dest)
             print(f"✓ Config copied to {config_dest}")
 
+
 def run_single_experiment(
     chunker_id: str,
     embedder_model: str,
-    config_path: str = "pipeline_config.yaml"
+    config_path: str = "pipeline_config.yaml",
+    token_recorder: Optional[TokenRecorder] = None
 ) -> None:
     """
     Run all retrievers for a single chunker+embedder combination.
@@ -238,6 +289,7 @@ def run_single_experiment(
         chunker_id: Chunker ID from config (e.g., "recursive_256_64")
         embedder_model: Model name (e.g., "nomic-embed-text")
         config_path: Path to pipeline config (default: "pipeline_config.yaml")
+        token_recorder: Optional token recorder for tracking usage
         
     Raises:
         ValueError: If chunker_id or embedder_model not found in config
@@ -296,6 +348,16 @@ def run_single_experiment(
     # Use all retrievers for this chunker+embedder combination
     retrievers = eval_config.retrievers
     
+    # Create token recorder if not provided
+    if token_recorder is None:
+        output_dir = Path(config.generation.qa_output).parent
+        pricing_path = output_dir / "pricing.json"
+        pricing = PricingConfig.load_or_create(pricing_path)
+        
+        token_usage_path = output_dir / "token_usage.json"
+        token_flusher = TokenFlusher(output_path=str(token_usage_path))
+        token_recorder = TokenRecorder(flusher=token_flusher, pricing=pricing)
+    
     verbose = config.logging.verbose
     logging.info(f"Running experiment: chunker={chunker_id}, embedder={embedder_model}")
     if verbose:
@@ -311,7 +373,8 @@ def run_single_experiment(
             embedders=embedders,
             retriever_configs=retrievers,
             evaluation_settings=eval_config.evaluation,
-            config_path=config_path
+            config_path=config_path,
+            token_recorder=token_recorder
         )
     finally:
         # Cleanup: explicitly delete embedder and force garbage collection

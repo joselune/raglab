@@ -79,3 +79,66 @@ The framework automatically computes four key metrics to evaluate retrieval qual
 **Why use it:** It measures how much noise is in the results. High precision means most retrieved documents are useful, not just random chunks.
 
 **How it's calculated:** Count how many of the top-k retrieved documents are relevant, then divide by k. In our case with single golden documents, this is either 1/k if the golden document is found, or 0/k if not. Lower values mean more irrelevant results were retrieved.
+
+## CLI
+
+RAG Lab includes a command-line interface for running all operations.
+
+### Commands
+
+```bash
+# Ingest corpus and generate golden QA pairs
+python cli.py ingest --config pipeline_config.yaml
+
+# Run validation experiments
+python cli.py validate --config pipeline_config.yaml
+
+# Launch the dashboard
+python cli.py dashboard
+
+# Launch dashboard with project hint
+python cli.py dashboard --project _coffee_experiment
+```
+
+### Help
+
+```bash
+python cli.py --help
+python cli.py ingest --help
+```
+
+## Dashboard
+
+The dashboard provides a visual interface to analyze experiment results, compare configurations, and track pipeline execution.
+
+### Running the Dashboard
+
+```bash
+# Via CLI (recommended)
+python cli.py dashboard
+
+# Or directly with streamlit
+streamlit run dashboard/app.py
+```
+
+### Features
+
+- **Analysis Tab**: Compare metrics across configurations with heatmaps, rankings, and factor analysis charts
+- **Experiments Table**: View all experiments with filtering, sorting, and CSV export
+- **Pipeline Status**: Track running/completed/failed experiments with timing analysis
+- **Metrics Guide**: Reference for all evaluation metrics and configuration parameters
+
+### Loading Data
+
+On launch, enter the path to your experiment folder (e.g., `_coffee_experiment` or `_programming_lang_experiment`). The dashboard expects:
+
+- `experiments_registry.json` - Pipeline execution status and timing
+- `evaluations.json` - Evaluation results and metrics
+
+### Timing Analysis
+
+When all experiments are finished, the Pipeline Status tab shows:
+
+- Total runtime and average per experiment
+- Duration breakdown by embedder model and chunker
+- Individual experiment timing with status indicators

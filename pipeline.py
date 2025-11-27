@@ -1,4 +1,3 @@
-import os
 import random
 from pathlib import Path
 
@@ -7,12 +6,16 @@ from ingest.llama_chunker import LlamaIndexChunker
 from qa.generate_golden_qa import GoldenQAGenerator
 from qa.llm import OllamaLLM
 from system_prompts.loader import SystemPromptLoader
+from utils.flushers import TokenFlusher
 from utils.pipeline_config_loader import PipelineConfigLoader, ConfigError
+from utils.pricing import PricingConfig
+from utils.token_recorder import TokenRecorder
 
-def main():
+
+def main(config_path: str = "pipeline_config.yaml"):
     print("Loading pipeline configuration...")
     try:
-        config = PipelineConfigLoader.load("pipeline_config.yaml")
+        config = PipelineConfigLoader.load(config_path)
     except ConfigError as e:
         print(f"Failed to load configuration: {e}")
         return
@@ -68,8 +71,24 @@ def main():
         temperature=config.generation.temperature
     )
 
+    # --- Token Tracking Setup ---
+    # Determine output directory from qa_output path
+    output_dir = Path(config.generation.qa_output).parent
+    output_dir.mkdir(parents=True, exist_ok=True)
+    
+    # Load or create pricing config
+    pricing_path = output_dir / "pricing.json"
+    pricing = PricingConfig.load_or_create(pricing_path)
+    print(f"Pricing config: {pricing_path}")
+    
+    # Create token recorder
+    token_usage_path = output_dir / "token_usage.json"
+    token_flusher = TokenFlusher(output_path=str(token_usage_path))
+    token_recorder = TokenRecorder(flusher=token_flusher, pricing=pricing)
+    print(f"Token usage will be saved to: {token_usage_path}")
+
     print("Initializing Golden QA Generator...")
-    golden_qa_generator = GoldenQAGenerator(llm)
+    golden_qa_generator = GoldenQAGenerator(llm, token_recorder=token_recorder)
 
     system_prompt = SystemPromptLoader.load(config.generation.system_prompt)
     
@@ -92,6 +111,11 @@ def main():
         system_prompt=system_prompt, 
         output_path=config.generation.qa_output
     )
+    
+    # Flush token usage
+    token_recorder.flush()
+    print(f"Token usage saved to {token_usage_path}")
+    
     print("Pipeline execution complete.")
 
 if __name__ == "__main__":

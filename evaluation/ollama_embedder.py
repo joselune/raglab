@@ -53,7 +53,7 @@ class OllamaEmbedder(BaseEmbedder):
         # Initialize base class safeguards with Ollama-specific limits
         super().__init__(max_safe_chars=max_safe_chars, skip_oversized=skip_oversized)
         
-        self.model_name = model_name
+        self._model_name = model_name
         self.base_url = base_url
         self._embed_model = OllamaEmbedding(
             model_name=model_name,
@@ -61,13 +61,35 @@ class OllamaEmbedder(BaseEmbedder):
         )
         self._dimensions = self._get_dimension()
 
+    # ─── Properties ───
+
+    @property
+    def model_name(self) -> str:
+        """Returns the model name."""
+        return self._model_name
+
+    @property
+    def provider_name(self) -> str:
+        """Returns the provider name."""
+        return "ollama"
+
+    @property
+    def dimensions(self) -> int:
+        """Returns the dimension of the embeddings."""
+        return self._dimensions
+
+    # ─── Internal Methods ───
+
     def _get_dimension(self) -> int:
         """
         Dynamically checks the model's vector size by embedding a dummy token.
         This is safer than hardcoding because models change.
         """
-        dummy_vector = self.embed_query("test")
+        # Use the internal method to avoid tracking this test call
+        dummy_vector = self._embed_model.get_query_embedding("test")
         return len(dummy_vector)
+
+    # ─── Embedding Methods ───
 
     def embed_documents(self, nodes: List[BaseNode]) -> List[BaseNode]:
         """
@@ -132,6 +154,9 @@ class OllamaEmbedder(BaseEmbedder):
                 embedding = self._embed_with_retry(text_to_embed)
                 node.embedding = embedding
                 
+                # Track corpus usage for token counting
+                self._track_corpus_usage(len(text_to_embed))
+                
                 # Adaptive delay based on text length to prevent server overload
                 # Larger texts require more processing and longer recovery time
                 if idx < total - 1:  # Don't sleep after last item
@@ -152,7 +177,12 @@ class OllamaEmbedder(BaseEmbedder):
         """
         Generates an embedding for a query string with retry logic.
         """
-        return self._embed_with_retry(query, is_query=True)
+        embedding = self._embed_with_retry(query, is_query=True)
+        
+        # Track query usage for token counting
+        self._track_query_usage(len(query))
+        
+        return embedding
     
     def _embed_with_retry(
         self,
@@ -200,11 +230,3 @@ class OllamaEmbedder(BaseEmbedder):
         
         # This should never be reached due to the raise in the loop
         raise RuntimeError("Retry logic error")
-
-    @property
-    def dimensions(self) -> int:
-        """
-        Returns the dimension of the embeddings.
-        """
-        return self._dimensions
-

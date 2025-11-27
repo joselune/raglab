@@ -12,6 +12,8 @@ DEFAULT_WORKING_DIR = str(PROJECT_ROOT / "ingest_folder")
 KNOWN_METRICS = {'hit_rate', 'mrr', 'precision', 'ndcg', 'recall', 'f1', 'map', 'accuracy'}
 # Metrics where LOWER is better (e.g., duration, latency, error rate)
 LOWER_IS_BETTER_METRICS = {'duration_seconds', 'duration', 'latency', 'latency_ms', 'error_rate', 'response_time'}
+# Embedding usage columns (NOT evaluation metrics - displayed separately)
+EMBED_USAGE_COLS = {'embed_tokens', 'embed_calls', 'embed_cost', 'corpus_tokens', 'corpus_calls', 'query_tokens', 'query_calls', 'token_usage_id'}
 # Config columns (not metrics)
 CONFIG_COLS = {'experiment_id', 'chunker', 'chunk_size', 'chunk_overlap', 'embedder', 'retriever', 'top_k', 'metric', 'index', 'job_id', 'label_full'}
 
@@ -105,6 +107,48 @@ def load_data(working_dir: str):
 
     return registry_df, evals_df
 
+
+@st.cache_data(ttl=10)
+def load_token_usage(working_dir: str):
+    """Loads token usage data if available. Returns None if not found."""
+    path = Path(working_dir).expanduser()
+    token_usage_path = path / "token_usage.json"
+    
+    if not token_usage_path.exists():
+        return None
+    
+    try:
+        with open(token_usage_path) as f:
+            data = json.load(f)
+            return data
+    except Exception as e:
+        st.error(f"Error loading token usage: {e}")
+        return None
+
+
+@st.cache_data(ttl=60)
+def load_pricing(working_dir: str):
+    """Loads pricing data if available. Returns None if not found."""
+    path = Path(working_dir).expanduser()
+    pricing_path = path / "pricing.json"
+    
+    if not pricing_path.exists():
+        return None
+    
+    try:
+        with open(pricing_path) as f:
+            return json.load(f)
+    except Exception:
+        return None
+
+
+def has_embed_usage(evals_df):
+    """Check if evaluations dataframe has embedding usage columns."""
+    if evals_df.empty:
+        return False
+    return any(col in evals_df.columns for col in ['embed_tokens', 'embed_calls', 'embed_cost'])
+
+
 # ==============================================================================
 # HELPERS
 # ==============================================================================
@@ -119,11 +163,13 @@ def format_label_full(row):
     return f"{embedder} | {chunker} (size={chunk_size}, overlap={chunk_overlap}) | {distance} | k={top_k}"
 
 def detect_metrics(df):
-    """Dynamically detect metric columns from dataframe."""
+    """Dynamically detect metric columns from dataframe (excludes embedding usage cols)."""
     metrics = []
     for col in df.columns:
         if col in CONFIG_COLS:
             continue
+        if col in EMBED_USAGE_COLS:
+            continue  # Skip embedding usage columns - they're displayed separately
         if df[col].dtype in ['float64', 'float32', 'int64', 'int32']:
             if col in KNOWN_METRICS or col not in CONFIG_COLS:
                 metrics.append(col)
@@ -1079,10 +1125,527 @@ def render_experiments_table(evals_df):
 
 
 # ==============================================================================
+# EMBEDDING INSIGHTS
+# ==============================================================================
+def format_tokens(n):
+    """Format token count with K/M suffix."""
+    if n >= 1_000_000:
+        return f"{n/1_000_000:.1f}M"
+    elif n >= 1_000:
+        return f"{n/1_000:.1f}K"
+    return str(n)
+
+
+def extract_chunker_from_id(experiment_id):
+    """Extract chunker name from experiment_id pattern: {chunker}__{embedder}__..."""
+    if not experiment_id or '__' not in str(experiment_id):
+        return 'unknown'
+    return str(experiment_id).split('__')[0]
+
+
+def extract_embedder_from_id(experiment_id):
+    """Extract embedder name from experiment_id pattern: {chunker}__{embedder}__..."""
+    parts = str(experiment_id).split('__')
+    if len(parts) >= 2:
+        return parts[1]
+    return 'unknown'
+
+
+def render_embedding_insights(evals_df, token_usage_data, pricing_data=None):
+    """Render Embedding Insights page with Global Overview + Cost Breakdown."""
+    st.subheader("Embedding Usage Insights")
+    
+    # Check data availability
+    has_eval_embed = has_embed_usage(evals_df)
+    has_token_usage = token_usage_data is not None
+    
+    if not has_eval_embed and not has_token_usage:
+        st.info("No embedding usage data available. This data is recorded when running experiments with token tracking enabled.")
+        return
+    
+    # ==================== SECTION 1: GLOBAL OVERVIEW ====================
+    st.markdown("### Global Overview")
+    
+    # Prepare summary data
+    total_tokens = 0
+    total_cost = 0.0
+    total_runs = 0
+    
+    # Detailed token breakdown
+    embed_input_tokens = 0  # corpus + query tokens
+    gen_input_tokens = 0    # prompt tokens
+    gen_output_tokens = 0   # completion tokens
+    
+    stage_data = []
+    model_data = []
+    
+    if has_token_usage:
+        summary = token_usage_data.get('summary', {})
+        total_tokens = summary.get('total_tokens', 0)
+        total_cost = summary.get('total_cost', 0.0)
+        
+        # Get runs and calculate detailed breakdown
+        runs = token_usage_data.get('runs', [])
+        total_runs = len(runs)
+        
+        for run in runs:
+            stage = run.get('stage', '')
+            if stage == 'embedding':
+                embed_input_tokens += run.get('corpus_tokens', 0)
+                embed_input_tokens += run.get('query_tokens', 0)
+            elif stage == 'generation':
+                gen_input_tokens += run.get('prompt', 0)
+                gen_output_tokens += run.get('completion', 0)
+        
+        # Stage data
+        by_stage = summary.get('by_stage', {})
+        for stage, stats in by_stage.items():
+            stage_data.append({
+                'Stage': stage.title(),
+                'Tokens': stats.get('tokens', 0),
+                'Cost': stats.get('cost', 0),
+                'Runs': stats.get('runs', 0)
+            })
+        
+        # Model data
+        by_model = summary.get('by_model', {})
+        for model, stats in by_model.items():
+            model_data.append({
+                'Model': model,
+                'Tokens': stats.get('tokens', 0),
+                'Cost': stats.get('cost', 0),
+                'Runs': stats.get('runs', 0)
+            })
+    
+    # Token breakdown by stage and type
+    st.markdown("**Token Usage by Stage**")
+    
+    kpi1, kpi2, kpi3, kpi4 = st.columns(4)
+    
+    with kpi1:
+        st.metric(
+            "Embedding Input", 
+            format_tokens(embed_input_tokens),
+            help="Tokens sent to embedding models (corpus indexing + query embedding)"
+        )
+    
+    with kpi2:
+        st.metric(
+            "Generation Input", 
+            format_tokens(gen_input_tokens),
+            help="Prompt tokens sent to LLM for Q&A generation"
+        )
+    
+    with kpi3:
+        st.metric(
+            "Generation Output", 
+            format_tokens(gen_output_tokens),
+            help="Tokens generated by LLM (Q&A pairs)"
+        )
+    
+    with kpi4:
+        st.metric(
+            "Total", 
+            format_tokens(total_tokens),
+            help="All tokens across embedding and generation"
+        )
+    
+    # 2 Summary Charts side-by-side
+    if stage_data or model_data:
+        chart_col1, chart_col2 = st.columns(2)
+        
+        with chart_col1:
+            if stage_data:
+                st.markdown("**Token Distribution by Stage**")
+                stage_df = pd.DataFrame(stage_data)
+                
+                donut = alt.Chart(stage_df).mark_arc(innerRadius=50, outerRadius=90).encode(
+                    theta=alt.Theta('Tokens:Q'),
+                    color=alt.Color('Stage:N', scale=alt.Scale(
+                        domain=['Embedding', 'Generation'],
+                        range=['#3b82f6', '#8b5cf6']
+                    ), legend=alt.Legend(orient='bottom')),
+                    tooltip=['Stage', alt.Tooltip('Tokens:Q', format=',')]
+                ).properties(height=220)
+                
+                st.altair_chart(donut, use_container_width=True)
+        
+        with chart_col2:
+            if model_data:
+                st.markdown("**Token Usage by Model**")
+                model_df = pd.DataFrame(model_data)
+                model_df = model_df.sort_values('Tokens', ascending=True)
+                
+                bar = alt.Chart(model_df).mark_bar(color='#06b6d4').encode(
+                    y=alt.Y('Model:N', title=None, sort='-x'),
+                    x=alt.X('Tokens:Q', title='Tokens'),
+                    tooltip=['Model', alt.Tooltip('Tokens:Q', format=','), alt.Tooltip('Cost:Q', format='$.4f')]
+                ).properties(height=220)
+                
+                st.altair_chart(bar, use_container_width=True)
+    
+    st.divider()
+    
+    # ==================== SECTION 2: COST BREAKDOWN ====================
+    st.markdown("### Cost Breakdown")
+    
+    # Get embedding runs for detailed analysis
+    embedding_runs_df = None
+    if has_token_usage and 'runs' in token_usage_data:
+        runs = token_usage_data['runs']
+        if runs:
+            runs_df = pd.DataFrame(runs)
+            if 'stage' in runs_df.columns:
+                embedding_runs_df = runs_df[runs_df['stage'] == 'embedding'].copy()
+            else:
+                embedding_runs_df = runs_df.copy()
+    
+    if embedding_runs_df is not None and not embedding_runs_df.empty:
+        # Calculate totals for efficiency metrics
+        total_corpus_tokens = embedding_runs_df['corpus_tokens'].sum() if 'corpus_tokens' in embedding_runs_df.columns else 0
+        total_corpus_calls = embedding_runs_df['corpus_calls'].sum() if 'corpus_calls' in embedding_runs_df.columns else 0
+        total_query_tokens = embedding_runs_df['query_tokens'].sum() if 'query_tokens' in embedding_runs_df.columns else 0
+        total_query_calls = embedding_runs_df['query_calls'].sum() if 'query_calls' in embedding_runs_df.columns else 0
+        total_embed_tokens = total_corpus_tokens + total_query_tokens
+        
+        # Token breakdown KPIs with clear labels
+        st.markdown("**Token Breakdown**")
+        
+        brk1, brk2, brk3 = st.columns(3)
+        
+        with brk1:
+            corpus_pct = (total_corpus_tokens / total_embed_tokens * 100) if total_embed_tokens > 0 else 0
+            st.metric(
+                "Indexing Tokens", 
+                format_tokens(total_corpus_tokens),
+                delta=f"{corpus_pct:.0f}% of total",
+                delta_color="off",
+                help="Tokens used to embed your document chunks into the vector database (one-time cost per corpus)"
+            )
+        
+        with brk2:
+            query_pct = (total_query_tokens / total_embed_tokens * 100) if total_embed_tokens > 0 else 0
+            st.metric(
+                "Query Tokens", 
+                format_tokens(total_query_tokens),
+                delta=f"{query_pct:.0f}% of total",
+                delta_color="off",
+                help="Tokens used to embed user questions for retrieval (cost scales with number of queries)"
+            )
+        
+        with brk3:
+            st.metric(
+                "Total Embedding Tokens", 
+                format_tokens(total_embed_tokens),
+                help="Combined indexing + query tokens"
+            )
+        
+        st.markdown("")
+        
+        # Batching efficiency with clearer explanation
+        st.markdown("**API Efficiency**")
+        st.caption("Higher values = fewer API calls needed = lower latency")
+        
+        eff1, eff2, eff3 = st.columns(3)
+        
+        with eff1:
+            corpus_per_call = total_corpus_tokens / total_corpus_calls if total_corpus_calls > 0 else 0
+            st.metric(
+                "Indexing Batch Size", 
+                f"{corpus_per_call:.0f} tokens",
+                help=f"Average tokens per API call when indexing ({total_corpus_calls:,} calls made)"
+            )
+        
+        with eff2:
+            query_per_call = total_query_tokens / total_query_calls if total_query_calls > 0 else 0
+            st.metric(
+                "Query Batch Size", 
+                f"{query_per_call:.1f} tokens",
+                help=f"Average tokens per API call when querying ({total_query_calls:,} calls made)"
+            )
+        
+        with eff3:
+            total_calls = total_corpus_calls + total_query_calls
+            st.metric(
+                "Total API Calls", 
+                f"{total_calls:,}",
+                help="Total embedding API calls across all experiments"
+            )
+        
+        st.markdown("")
+        
+        # Corpus vs Query Stacked Bar Chart
+        st.markdown("**Corpus vs Query Token Split per Experiment**")
+        st.caption("Shows whether cost is driven by indexing (corpus) or retrieval (query)")
+        
+        if 'corpus_tokens' in embedding_runs_df.columns and 'query_tokens' in embedding_runs_df.columns:
+            # Prepare data for stacked bar
+            token_breakdown = []
+            for _, row in embedding_runs_df.iterrows():
+                exp_id = row.get('id', 'unknown')
+                # Shorten experiment ID for display
+                short_id = exp_id.split('__')[0] if '__' in str(exp_id) else exp_id[:15]
+                token_breakdown.append({'Experiment': short_id, 'Full ID': exp_id, 'Type': 'Corpus', 'Tokens': row.get('corpus_tokens', 0)})
+                token_breakdown.append({'Experiment': short_id, 'Full ID': exp_id, 'Type': 'Query', 'Tokens': row.get('query_tokens', 0)})
+            
+            breakdown_df = pd.DataFrame(token_breakdown)
+            
+            stacked_bar = alt.Chart(breakdown_df).mark_bar().encode(
+                x=alt.X('Experiment:N', title=None, axis=alt.Axis(labelAngle=-45)),
+                y=alt.Y('Tokens:Q', title='Tokens', stack='zero'),
+                color=alt.Color('Type:N', scale=alt.Scale(
+                    domain=['Corpus', 'Query'],
+                    range=['#3b82f6', '#f97316']
+                ), legend=alt.Legend(orient='top')),
+                tooltip=['Full ID:N', 'Type:N', alt.Tooltip('Tokens:Q', format=',')]
+            ).properties(height=280)
+            
+            st.altair_chart(stacked_bar, use_container_width=True)
+        
+        st.divider()
+        
+        # ==================== COMPARISON CHARTS ====================
+        st.markdown("### Comparisons")
+        
+        # Extract chunker and embedder from experiment IDs
+        embedding_runs_df['chunker'] = embedding_runs_df['id'].apply(extract_chunker_from_id)
+        embedding_runs_df['embedder'] = embedding_runs_df['id'].apply(extract_embedder_from_id)
+        embedding_runs_df['total_tokens'] = embedding_runs_df['corpus_tokens'] + embedding_runs_df['query_tokens']
+        
+        comp_col1, comp_col2 = st.columns(2)
+        
+        with comp_col1:
+            st.markdown("**Tokens by Chunker**")
+            st.caption("How chunking strategy affects token usage")
+            
+            chunker_df = embedding_runs_df.groupby('chunker').agg({
+                'total_tokens': 'mean',
+                'corpus_tokens': 'mean',
+                'query_tokens': 'mean'
+            }).reset_index()
+            chunker_df = chunker_df.sort_values('total_tokens', ascending=True)
+            
+            chunker_chart = alt.Chart(chunker_df).mark_bar(color='#10b981').encode(
+                y=alt.Y('chunker:N', title=None, sort='-x'),
+                x=alt.X('total_tokens:Q', title='Avg Total Tokens'),
+                tooltip=[
+                    alt.Tooltip('chunker:N', title='Chunker'),
+                    alt.Tooltip('total_tokens:Q', format=',.0f', title='Avg Total'),
+                    alt.Tooltip('corpus_tokens:Q', format=',.0f', title='Avg Corpus'),
+                    alt.Tooltip('query_tokens:Q', format=',.0f', title='Avg Query')
+                ]
+            ).properties(height=200)
+            
+            st.altair_chart(chunker_chart, use_container_width=True)
+        
+        with comp_col2:
+            st.markdown("**Tokens by Embedder**")
+            st.caption("Compare embedding models efficiency")
+            
+            embedder_df = embedding_runs_df.groupby('embedder').agg({
+                'total_tokens': 'sum',
+                'corpus_tokens': 'sum',
+                'query_tokens': 'sum',
+                'id': 'count'
+            }).reset_index()
+            embedder_df = embedder_df.rename(columns={'id': 'runs'})
+            embedder_df = embedder_df.sort_values('total_tokens', ascending=True)
+            
+            embedder_chart = alt.Chart(embedder_df).mark_bar(color='#8b5cf6').encode(
+                y=alt.Y('embedder:N', title=None, sort='-x'),
+                x=alt.X('total_tokens:Q', title='Total Tokens'),
+                tooltip=[
+                    alt.Tooltip('embedder:N', title='Embedder'),
+                    alt.Tooltip('total_tokens:Q', format=',', title='Total Tokens'),
+                    alt.Tooltip('runs:Q', title='Runs')
+                ]
+            ).properties(height=200)
+            
+            st.altair_chart(embedder_chart, use_container_width=True)
+        
+        # ==================== CLOUD COST COMPARISON (at the end) ====================
+        if pricing_data:
+            st.divider()
+            st.markdown("### Cloud Cost Estimates")
+            
+            # Prepare embedding models data
+            embed_models_data = pricing_data.get('embedding_models', {})
+            if not embed_models_data and 'models' in pricing_data:
+                embed_models_data = {
+                    k: v for k, v in pricing_data['models'].items()
+                    if v.get('output', 0) == 0
+                }
+            
+            # Prepare LLM models data
+            llm_models_data = pricing_data.get('llm_models', {})
+            if not llm_models_data and 'models' in pricing_data:
+                llm_models_data = {
+                    k: v for k, v in pricing_data['models'].items()
+                    if v.get('output', 0) > 0
+                }
+            
+            # Build embedding cost list
+            embedding_models_list = []
+            for model_key, prices in embed_models_data.items():
+                if '*' in model_key:
+                    continue
+                input_price = prices.get('input', 0)
+                if input_price == 0:
+                    continue
+                estimated_cost = (total_embed_tokens / 1_000_000) * input_price
+                parts = model_key.split('/')
+                provider = parts[0].title() if parts else 'Unknown'
+                model_name = parts[1] if len(parts) > 1 else model_key
+                embedding_models_list.append({
+                    'Provider': provider,
+                    'Model': model_name,
+                    'Price/1M': f"${input_price:.2f}",
+                    '~Cost': estimated_cost
+                })
+            
+            # Build LLM cost list
+            llm_models_list = []
+            if gen_input_tokens > 0 or gen_output_tokens > 0:
+                for model_key, prices in llm_models_data.items():
+                    if '*' in model_key:
+                        continue
+                    input_price = prices.get('input', 0)
+                    output_price = prices.get('output', 0)
+                    if input_price == 0 and output_price == 0:
+                        continue
+                    input_cost = (gen_input_tokens / 1_000_000) * input_price
+                    output_cost = (gen_output_tokens / 1_000_000) * output_price
+                    total_cost = input_cost + output_cost
+                    parts = model_key.split('/')
+                    provider = parts[0].title() if parts else 'Unknown'
+                    model_name = parts[1] if len(parts) > 1 else model_key
+                    llm_models_list.append({
+                        'Provider': provider,
+                        'Model': model_name,
+                        'In/1M': f"${input_price:.2f}",
+                        'Out/1M': f"${output_price:.2f}",
+                        '~Cost': total_cost
+                    })
+            
+            # Display side by side
+            cost_col1, cost_col2 = st.columns(2)
+            
+            with cost_col1:
+                st.markdown("##### Embedding Models")
+                st.caption(f"{format_tokens(total_embed_tokens)} tokens")
+                
+                if embedding_models_list:
+                    cost_df = pd.DataFrame(embedding_models_list)
+                    cost_df = cost_df.sort_values('~Cost', ascending=True)
+                    
+                    st.dataframe(
+                        cost_df,
+                        use_container_width=True,
+                        hide_index=True,
+                        column_config={
+                            'Provider': st.column_config.TextColumn(width='small'),
+                            'Model': st.column_config.TextColumn(width='medium'),
+                            'Price/1M': st.column_config.TextColumn(width='small'),
+                            '~Cost': st.column_config.NumberColumn(format="~$%.4f", width='small')
+                        }
+                    )
+                else:
+                    st.caption("No pricing data")
+            
+            with cost_col2:
+                st.markdown("##### Language Models")
+                st.caption(f"{format_tokens(gen_input_tokens)} in + {format_tokens(gen_output_tokens)} out")
+                
+                if llm_models_list:
+                    llm_cost_df = pd.DataFrame(llm_models_list)
+                    llm_cost_df = llm_cost_df.sort_values('~Cost', ascending=True)
+                    
+                    st.dataframe(
+                        llm_cost_df,
+                        use_container_width=True,
+                        hide_index=True,
+                        column_config={
+                            'Provider': st.column_config.TextColumn(width='small'),
+                            'Model': st.column_config.TextColumn(width='medium'),
+                            'In/1M': st.column_config.TextColumn(width='small'),
+                            'Out/1M': st.column_config.TextColumn(width='small'),
+                            '~Cost': st.column_config.NumberColumn(format="~$%.4f", width='small')
+                        }
+                    )
+                else:
+                    st.caption("No generation data")
+    
+    elif has_eval_embed:
+        # Fallback to evals-based metrics if no token_usage.json
+        st.caption("Detailed token usage from evaluations data")
+        
+        evals_copy = evals_df.copy()
+        embed_cols = ['embed_tokens', 'embed_calls', 'embed_cost']
+        available_embed_cols = [c for c in embed_cols if c in evals_copy.columns]
+        
+        if available_embed_cols:
+            # Get unique experiments
+            id_col = 'experiment_id' if 'experiment_id' in evals_copy.columns else 'job_id'
+            if id_col in evals_copy.columns:
+                embed_summary = evals_copy.groupby(id_col)[available_embed_cols].first().reset_index()
+                
+                # Add chunker/embedder if extractable
+                embed_summary['chunker'] = embed_summary[id_col].apply(extract_chunker_from_id)
+                embed_summary['embedder'] = embed_summary[id_col].apply(extract_embedder_from_id)
+                
+                # Efficiency KPIs
+                if 'embed_tokens' in available_embed_cols and 'embed_calls' in available_embed_cols:
+                    total_tokens = embed_summary['embed_tokens'].sum()
+                    total_calls = embed_summary['embed_calls'].sum()
+                    
+                    eff1, eff2, eff3 = st.columns(3)
+                    with eff1:
+                        st.metric("Total Embed Tokens", format_tokens(total_tokens))
+                    with eff2:
+                        st.metric("Total Embed Calls", f"{total_calls:,}")
+                    with eff3:
+                        tokens_per_call = total_tokens / total_calls if total_calls > 0 else 0
+                        st.metric("Tokens/Call", f"{tokens_per_call:.0f}")
+                
+                # Comparison charts
+                comp_col1, comp_col2 = st.columns(2)
+                
+                with comp_col1:
+                    if 'embed_tokens' in available_embed_cols:
+                        st.markdown("**Tokens by Chunker**")
+                        chunker_tokens = embed_summary.groupby('chunker')['embed_tokens'].sum().reset_index()
+                        chunker_tokens = chunker_tokens.sort_values('embed_tokens', ascending=True)
+                        
+                        chunker_chart = alt.Chart(chunker_tokens).mark_bar(color='#10b981').encode(
+                            y=alt.Y('chunker:N', title=None, sort='-x'),
+                            x=alt.X('embed_tokens:Q', title='Total Tokens'),
+                            tooltip=['chunker', alt.Tooltip('embed_tokens:Q', format=',')]
+                        ).properties(height=200)
+                        st.altair_chart(chunker_chart, use_container_width=True)
+                
+                with comp_col2:
+                    if 'embed_tokens' in available_embed_cols:
+                        st.markdown("**Tokens by Embedder**")
+                        embedder_tokens = embed_summary.groupby('embedder')['embed_tokens'].sum().reset_index()
+                        embedder_tokens = embedder_tokens.sort_values('embed_tokens', ascending=True)
+                        
+                        embedder_chart = alt.Chart(embedder_tokens).mark_bar(color='#8b5cf6').encode(
+                            y=alt.Y('embedder:N', title=None, sort='-x'),
+                            x=alt.X('embed_tokens:Q', title='Total Tokens'),
+                            tooltip=['embedder', alt.Tooltip('embed_tokens:Q', format=',')]
+                        ).properties(height=200)
+                        st.altair_chart(embedder_chart, use_container_width=True)
+
+
+# ==============================================================================
 # MAIN
 # ==============================================================================
 def main():
+    import os
     inject_css()
+    
+    # Get project path from environment variable if provided (set by CLI)
+    initial_project = os.environ.get("RAGLAB_PROJECT", "")
     
     # Sidebar with Navigation
     with st.sidebar:
@@ -1094,7 +1657,7 @@ def main():
         st.subheader("Data Location")
         working_dir = st.text_input(
             "Data Directory:", 
-            value="", 
+            value=initial_project,
             placeholder="Enter path to experiment folder...",
             key="working_dir_input"
         )
@@ -1112,7 +1675,7 @@ def main():
         st.subheader("Navigation")
         page = st.radio(
             "Go to:",
-            ["Analysis", "Experiments Table", "Pipeline Status", "Metrics Guide"],
+            ["Analysis", "Embedding Insights", "Experiments Table", "Pipeline Status", "Metrics Guide"],
             key="nav_radio",
             label_visibility="collapsed"
         )
@@ -1136,6 +1699,8 @@ def main():
     
     # Load data
     reg_df, evals_df = load_data(working_dir)
+    token_usage_data = load_token_usage(working_dir)
+    pricing_data = load_pricing(working_dir)
 
     if reg_df.empty and evals_df.empty:
         st.warning(f"No data found in: {working_dir}")
@@ -1146,6 +1711,8 @@ def main():
         render_pipeline_status(reg_df)
     elif page == "Analysis":
         render_analysis(evals_df, reg_df)
+    elif page == "Embedding Insights":
+        render_embedding_insights(evals_df, token_usage_data, pricing_data)
     elif page == "Experiments Table":
         render_experiments_table(evals_df)
     elif page == "Metrics Guide":

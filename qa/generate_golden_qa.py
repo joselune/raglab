@@ -1,26 +1,30 @@
-import json
-import os
-from typing import List, Dict, Any
+from datetime import datetime
+from typing import List, Optional
+
 from tqdm import tqdm
 
 from base_classes.base_llm import BaseLLM
 from ingest.corpus import Corpus
 from llama_index.core.schema import BaseNode
 from qa.qa_data import GoldenQACorpus, QAPair
+from utils.token_recorder import TokenRecorder
+
 
 class GoldenQAGenerator:
     """
     Generates Golden QA dataset from a list of chunks using an LLM.
     """
 
-    def __init__(self, llm: BaseLLM):
+    def __init__(self, llm: BaseLLM, token_recorder: Optional[TokenRecorder] = None):
         """
         Initialize the Golden QA Generator.
 
         Args:
             llm: An instance of a BaseLLM implementation (e.g., OllamaLLM).
+            token_recorder: Optional token recorder for tracking LLM usage.
         """
         self.llm = llm
+        self.token_recorder = token_recorder
 
     def generate_from_chunks(
         self, 
@@ -44,14 +48,24 @@ class GoldenQAGenerator:
         
         found_count = 0
         not_found_count = 0
+        
+        # Token tracking
+        total_prompt_tokens = 0
+        total_completion_tokens = 0
 
         for chunk in tqdm(chunks, desc="Processing Chunks"):
             try:
-                # 1. Generate QA from LLM
-                response = self.llm.generate_json(
+                # Generate QA from LLM with token tracking
+                result = self.llm.generate_json_with_usage(
                     prompt=f"chunk: {chunk.text}", 
                     system=system_prompt
                 )
+                
+                # Accumulate token usage
+                total_prompt_tokens += result.prompt_tokens
+                total_completion_tokens += result.completion_tokens
+                
+                response = result.content
                 
                 questions_list = []
                 if isinstance(response, dict):
@@ -131,7 +145,23 @@ class GoldenQAGenerator:
 
         qa_corpus.save(output_path)
         
+        # Record token usage if recorder is provided
+        if self.token_recorder:
+            run_id = f"qa_gen_{datetime.utcnow().strftime('%Y%m%d_%H%M%S')}"
+            self.token_recorder.record_generation(
+                id=run_id,
+                provider=self.llm.provider_name,
+                model=self.llm.model_name,
+                prompt=total_prompt_tokens,
+                completion=total_completion_tokens,
+                chunks=len(chunks),
+                qa_pairs=len(qa_corpus),
+                found_count=found_count,
+                not_found_count=not_found_count
+            )
+        
         print("-" * 30)
+        print(f"Token usage: {total_prompt_tokens:,} prompt + {total_completion_tokens:,} completion = {total_prompt_tokens + total_completion_tokens:,} total")
         print(f"not found questions: {not_found_count}")
         print(f"found questions: {found_count}")
         print(f"total: {found_count + not_found_count}")
