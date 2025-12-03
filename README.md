@@ -4,8 +4,52 @@ RAG Lab is a small research framework to test and compare retrieval strategies.
 Instead of building a RAG app, we create a controlled environment where chunkers, embedders, retrievers, and generators can be swapped and evaluated with real metrics.
 The goal is to answer, with data, what actually works best for our documents and questions.
 
-It’s essentially a retrieval test bench: load a corpus, chunk it in different ways, embed locally, retrieve, score, and compare.
+It's essentially a retrieval test bench: load a corpus, chunk it in different ways, embed locally, retrieve, score, and compare.
 This helps us understand which configurations truly improve performance before we put anything into production.
+
+## Installation
+
+### Using Poetry (Recommended)
+
+RAG Lab uses Poetry for dependency management. First, install Poetry if you haven't already:
+
+```bash
+# Install Poetry
+curl -sSL https://install.python-poetry.org | python3 -
+
+# Or with pip
+pip install poetry
+```
+
+Then install the project dependencies:
+
+```bash
+# Install all dependencies
+poetry install
+
+# Or install without dev dependencies
+poetry install --no-dev
+```
+
+### Using pip (Alternative)
+
+If you prefer using pip directly:
+
+```bash
+pip install -r requirements.txt
+```
+
+### Verify Installation
+
+Test that everything is installed correctly:
+
+```bash
+# With Poetry
+poetry run python cli.py --help
+
+# With pip
+python cli.py --help
+```
 
 #### How
 
@@ -86,6 +130,24 @@ RAG Lab includes a command-line interface for running all operations.
 
 ### Commands
 
+**Using Poetry (recommended):**
+
+```bash
+# Ingest corpus and generate golden QA pairs
+poetry run python cli.py ingest --config pipeline_config.yaml
+
+# Run validation experiments
+poetry run python cli.py validate --config pipeline_config.yaml
+
+# Launch the dashboard
+poetry run python cli.py dashboard
+
+# Launch dashboard with project hint
+poetry run python cli.py dashboard --project _coffee_experiment
+```
+
+**Using pip:**
+
 ```bash
 # Ingest corpus and generate golden QA pairs
 python cli.py ingest --config pipeline_config.yaml
@@ -100,9 +162,21 @@ python cli.py dashboard
 python cli.py dashboard --project _coffee_experiment
 ```
 
+**Note:** With Poetry, you can also activate the virtual environment shell to avoid prefixing commands with `poetry run`:
+
+```bash
+poetry shell
+python cli.py dashboard
+```
+
 ### Help
 
 ```bash
+# With Poetry
+poetry run python cli.py --help
+poetry run python cli.py ingest --help
+
+# With pip
 python cli.py --help
 python cli.py ingest --help
 ```
@@ -112,6 +186,18 @@ python cli.py ingest --help
 The dashboard provides a visual interface to analyze experiment results, compare configurations, and track pipeline execution.
 
 ### Running the Dashboard
+
+**Using Poetry:**
+
+```bash
+# Via CLI (recommended)
+poetry run python cli.py dashboard
+
+# Or directly with streamlit
+poetry run streamlit run dashboard/app.py
+```
+
+**Using pip:**
 
 ```bash
 # Via CLI (recommended)
@@ -142,3 +228,12 @@ When all experiments are finished, the Pipeline Status tab shows:
 - Total runtime and average per experiment
 - Duration breakdown by embedder model and chunker
 - Individual experiment timing with status indicators
+
+## Pre-Generated Test Data
+
+If you want to test the framework without running the full pipeline, you can use pre-generated experiment data. This includes sample corpora, golden QA pairs, and evaluation results that are ready for analysis in the dashboard.
+
+**Download the test datasets here:**  
+[Pre-generated Test Data](https://saracus-my.sharepoint.com/:f:/g/personal/j_luna_xgeeks_com/IgDRFhVdHciZTI7iPn273jdzAV206GWdTslZRpKXHUnR2vc?e=Z5Yqj0)
+
+Simply download the experiment folders and point the dashboard to them to explore results immediately.
