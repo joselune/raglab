@@ -62,6 +62,52 @@ python cli.py --help
 - The framework repeats this entire process for every configured combination of chunker, embedder, retriever, and generator.
 - All metrics, configurations, and artifacts are stored so different strategies can be compared objectively.
 
+## System Prompts
+
+The framework uses a **system prompts library** located in [`system_prompts/`](system_prompts/) for QA pair generation. Each prompt is a markdown file that instructs the LLM how to generate question-answer pairs from document chunks.
+
+### Available Prompts
+
+| Prompt | Use Case |
+|--------|----------|
+| `generate_qa.md` | General factual content (default) |
+| `generate_qa_code.md` | Programming docs, technical content |
+| `generate_paper_experiment_qa.md` | Academic ML papers |
+
+### Creating Custom Prompts
+
+To create a custom prompt for your data type:
+
+1. Create a new `.md` file in `system_prompts/`
+2. Reference it in your `pipeline_config.yaml`:
+   ```yaml
+   generation:
+     system_prompt: "your_prompt_name"
+   ```
+
+### ⚠️ Important: Output Format
+
+The system expects the LLM to return a **specific JSON format** for QA generation:
+
+```json
+{
+  "questions": [
+    {
+      "question": "What is X?",
+      "answer": "exact substring from the chunk"
+    }
+  ]
+}
+```
+
+**Current limitation:** This output format is defined **inside each system prompt**, not enforced by the system. This is error-prone because:
+
+- Each prompt must include the exact same JSON structure instructions
+- A typo in the prompt can break QA generation
+- The `answer` field must be an exact substring from the chunk (verbatim copy)
+
+When writing custom prompts, ensure you include the output format instructions. See existing prompts for reference.
+
 ## Supported Retrieval Methods
 
 ### Currently Implemented
