@@ -15,7 +15,7 @@ LOWER_IS_BETTER_METRICS = {'duration_seconds', 'duration', 'latency', 'latency_m
 # Embedding usage columns (NOT evaluation metrics - displayed separately)
 EMBED_USAGE_COLS = {'embed_tokens', 'embed_calls', 'embed_cost', 'corpus_tokens', 'corpus_calls', 'query_tokens', 'query_calls', 'token_usage_id'}
 # Config columns (not metrics)
-CONFIG_COLS = {'experiment_id', 'chunker', 'chunk_size', 'chunk_overlap', 'embedder', 'retriever', 'top_k', 'metric', 'index', 'job_id', 'label_full'}
+CONFIG_COLS = {'experiment_id', 'chunker', 'chunk_size', 'chunk_overlap', 'chunk_count', 'embedder', 'retriever', 'top_k', 'metric', 'index', 'job_id', 'label_full'}
 
 st.set_page_config(
     page_title="RAG Lab Dashboard",
@@ -158,9 +158,15 @@ def format_label_full(row):
     chunker = str(row.get('chunker', '?'))
     chunk_size = row.get('chunk_size', '?')
     chunk_overlap = row.get('chunk_overlap', 0)
+    chunk_count = row.get('chunk_count', None)
     distance = str(row.get('metric', '?'))
     top_k = row.get('top_k', '?')
-    return f"{embedder} | {chunker} (size={chunk_size}, overlap={chunk_overlap}) | {distance} | k={top_k}"
+    
+    chunk_info = f"size={chunk_size}, overlap={chunk_overlap}"
+    if chunk_count is not None:
+        chunk_info += f", chunks={chunk_count}"
+    
+    return f"{embedder} | {chunker} ({chunk_info}) | {distance} | k={top_k}"
 
 def detect_metrics(df):
     """Dynamically detect metric columns from dataframe (excludes embedding usage cols)."""
@@ -319,27 +325,15 @@ def render_pipeline_status(reg_df):
                 except:
                     duration_text = "running..."
             
-            # Build duration HTML separately to avoid nested f-string issues
-            duration_html = ""
-            if duration_text:
-                duration_html = f'<br/><strong style="color: {style["color"]}; font-size: 1.1em;">{duration_text}</strong>'
+            # Create styled card - use single line HTML for PENDING to avoid rendering issues
+            if status == 'PENDING':
+                card_html = f'<div style="background-color: {style["bg"]}; border-left: 4px solid {style["color"]}; padding: 12px 16px; margin-bottom: 8px; border-radius: 4px;"><div style="display: flex; justify-content: space-between; align-items: center;"><div><strong style="color: #1f2937;">{exp_id}</strong><br/><span style="color: #6b7280; font-size: 0.9em;">{chunker_id} &rarr; {embedder_model}</span></div><div style="text-align: right;"><span style="background-color: {style["color"]}; color: white; padding: 2px 8px; border-radius: 12px; font-size: 0.8em;">{style["label"]}</span></div></div></div>'
+            else:
+                duration_html = ""
+                if duration_text:
+                    duration_html = f'<br/><strong style="color: {style["color"]}; font-size: 1.1em;">{duration_text}</strong>'
+                card_html = f'<div style="background-color: {style["bg"]}; border-left: 4px solid {style["color"]}; padding: 12px 16px; margin-bottom: 8px; border-radius: 4px;"><div style="display: flex; justify-content: space-between; align-items: center;"><div><strong style="color: #1f2937;">{exp_id}</strong><br/><span style="color: #6b7280; font-size: 0.9em;">{chunker_id} &rarr; {embedder_model}</span></div><div style="text-align: right;"><span style="background-color: {style["color"]}; color: white; padding: 2px 8px; border-radius: 12px; font-size: 0.8em;">{style["label"]}</span>{duration_html}</div></div></div>'
             
-            # Create styled card
-            card_html = f'''
-            <div style="background-color: {style['bg']}; border-left: 4px solid {style['color']}; padding: 12px 16px; margin-bottom: 8px; border-radius: 4px;">
-                <div style="display: flex; justify-content: space-between; align-items: center;">
-                    <div>
-                        <strong style="color: #1f2937;">{exp_id}</strong>
-                        <br/>
-                        <span style="color: #6b7280; font-size: 0.9em;">{chunker_id} &rarr; {embedder_model}</span>
-                    </div>
-                    <div style="text-align: right;">
-                        <span style="background-color: {style['color']}; color: white; padding: 2px 8px; border-radius: 12px; font-size: 0.8em;">{style['label']}</span>
-                        {duration_html}
-                    </div>
-                </div>
-            </div>
-            '''
             st.markdown(card_html, unsafe_allow_html=True)
         
         st.markdown("")  # Spacing between sections
@@ -449,7 +443,11 @@ def render_analysis(evals_df, reg_df):
                 if 'chunker' in best_row:
                     size = best_row.get('chunk_size', '?')
                     overlap = best_row.get('chunk_overlap', 0)
-                    st.caption(f"**Chunker:** {best_row['chunker']} (size={size}, overlap={overlap})")
+                    chunk_count = best_row.get('chunk_count', None)
+                    chunk_info = f"size={size}, overlap={overlap}"
+                    if chunk_count is not None:
+                        chunk_info += f", {chunk_count} chunks"
+                    st.caption(f"**Chunker:** {best_row['chunker']} ({chunk_info})")
                 if 'metric' in best_row or 'top_k' in best_row:
                     distance = best_row.get('metric', '?')
                     top_k = best_row.get('top_k', '?')
@@ -1050,7 +1048,7 @@ def render_experiments_table(evals_df):
     st.markdown("**Column Selection**")
     
     available_cols = list(display_df.columns)
-    default_cols = ['experiment_id', 'embedder', 'chunker', 'chunk_size', 'chunk_overlap', 'metric', 'top_k'] + all_metrics
+    default_cols = ['experiment_id', 'embedder', 'chunker', 'chunk_size', 'chunk_overlap', 'chunk_count', 'metric', 'top_k'] + all_metrics
     default_cols = [c for c in default_cols if c in available_cols]
     
     selected_cols = st.multiselect(
@@ -1462,6 +1460,167 @@ def render_embedding_insights(evals_df, token_usage_data, pricing_data=None):
             ).properties(height=200)
             
             st.altair_chart(embedder_chart, use_container_width=True)
+        
+        # ==================== SECTION 3: CHUNKER EFFICIENCY ====================
+        # Check if we have chunk_count in evals_df and token usage data
+        has_chunk_count = (
+            'chunk_count' in evals_df.columns and 
+            evals_df['chunk_count'].notna().any()
+        ) if not evals_df.empty else False
+        detected_metrics = detect_metrics(evals_df) if not evals_df.empty else []
+        
+        # Show info message if chunk_count is not available
+        if not has_chunk_count:
+            st.divider()
+            st.markdown("### Chunker Efficiency")
+            st.info(
+                "**Chunk count data not available.** "
+                "Re-run experiments to capture chunk counts and enable the Cost vs Performance analysis. "
+                "This metric helps compare chunking strategies by showing tokens per chunk vs retrieval quality."
+            )
+        elif embedding_runs_df is None or embedding_runs_df.empty:
+            st.divider()
+            st.markdown("### Chunker Efficiency")
+            st.info(
+                "**Token usage data not available.** "
+                "Run experiments with token tracking enabled to see the Cost vs Performance analysis."
+            )
+        elif not detected_metrics:
+            st.divider()
+            st.markdown("### Chunker Efficiency")
+            st.info("**No evaluation metrics found.** Run experiments to see the Cost vs Performance analysis.")
+        
+        if has_chunk_count and embedding_runs_df is not None and not embedding_runs_df.empty and detected_metrics:
+            st.divider()
+            st.markdown("### Chunker Efficiency")
+            st.caption("Compare chunking strategies: cost (tokens) vs retrieval quality")
+            
+            # Build efficiency data by merging evals with token usage
+            # Extract chunker info from experiment id in embedding runs
+            if 'id' in embedding_runs_df.columns:
+                embedding_runs_df['chunker_key'] = embedding_runs_df['id'].apply(
+                    lambda x: x.split('__')[0] if '__' in str(x) else str(x)
+                )
+            
+            # Aggregate per chunker from evals_df
+            chunker_cols = ['chunker', 'chunk_size', 'chunk_overlap', 'chunk_count']
+            if all(c in evals_df.columns for c in chunker_cols):
+                # Filter to only experiments with chunk_count data
+                evals_df_copy = evals_df[evals_df['chunk_count'].notna()].copy()
+                
+                if not evals_df_copy.empty:
+                    evals_df_copy['chunker_key'] = (
+                        evals_df_copy['chunker'].astype(str) + '_' + 
+                        evals_df_copy['chunk_size'].astype(str) + '_' + 
+                        evals_df_copy['chunk_overlap'].astype(str)
+                    )
+                    
+                    # Get unique chunker configs with their chunk counts
+                    chunker_configs = evals_df_copy.groupby('chunker_key').agg({
+                        'chunker': 'first',
+                        'chunk_size': 'first', 
+                        'chunk_overlap': 'first',
+                        'chunk_count': 'first',  # All experiments with same chunker have same chunk_count
+                        **{m: 'mean' for m in detected_metrics if m in evals_df_copy.columns}
+                    }).reset_index()
+                    
+                    # Merge with corpus tokens from embedding runs (grouped by chunker)
+                    if 'chunker_key' in embedding_runs_df.columns:
+                        corpus_by_chunker = embedding_runs_df.groupby('chunker_key').agg({
+                            'corpus_tokens': 'first'  # Same corpus tokens for same chunker
+                        }).reset_index()
+                        
+                        chunker_configs = chunker_configs.merge(
+                            corpus_by_chunker, on='chunker_key', how='left'
+                        )
+                    
+                    # Calculate tokens per chunk
+                    if 'corpus_tokens' in chunker_configs.columns and 'chunk_count' in chunker_configs.columns:
+                        chunker_configs['tokens_per_chunk'] = (
+                            chunker_configs['corpus_tokens'] / chunker_configs['chunk_count']
+                        ).fillna(0).astype(int)
+                    else:
+                        chunker_configs['tokens_per_chunk'] = 0
+                    
+                    # Build display table
+                    table_cols = ['chunker_key', 'chunk_count', 'tokens_per_chunk']
+                    display_metrics = [m for m in detected_metrics if m in chunker_configs.columns][:4]  # Limit to 4 metrics
+                    table_cols.extend(display_metrics)
+                    
+                    display_table = chunker_configs[table_cols].copy()
+                    display_table = display_table.rename(columns={
+                        'chunker_key': 'Chunker',
+                        'chunk_count': 'Chunks',
+                        'tokens_per_chunk': 'Tokens/Chunk'
+                    })
+                    
+                    # Format metric columns
+                    for m in display_metrics:
+                        if m in display_table.columns:
+                            display_table[m] = display_table[m].apply(lambda x: f"{x:.4f}" if pd.notna(x) else "N/A")
+                    
+                    st.markdown("**Per-Chunker Comparison**")
+                    st.dataframe(display_table, use_container_width=True, hide_index=True)
+                    
+                    # Scatter chart: Cost vs Performance
+                    st.markdown("")
+                    st.markdown("**Cost vs Performance**")
+                    
+                    # Metric selector for Y-axis
+                    y_metric = st.selectbox(
+                        "Quality Metric (Y-axis)",
+                        options=display_metrics,
+                        index=0 if display_metrics else None,
+                        key="chunker_efficiency_metric"
+                    )
+                    
+                    if y_metric and y_metric in chunker_configs.columns:
+                        # Prepare chart data
+                        chart_data = chunker_configs[['chunker_key', 'tokens_per_chunk', 'chunk_count', y_metric]].copy()
+                        chart_data = chart_data.rename(columns={
+                            'chunker_key': 'Chunker',
+                            'tokens_per_chunk': 'Tokens per Chunk',
+                            'chunk_count': 'Chunk Count',
+                            y_metric: 'Quality'
+                        })
+                        chart_data = chart_data.dropna(subset=['Quality'])
+                        
+                        if not chart_data.empty:
+                            # Sort by tokens per chunk for better visualization
+                            chart_data = chart_data.sort_values('Tokens per Chunk', ascending=True)
+                            
+                            # Create base chart with Chunker as categorical X-axis
+                            base = alt.Chart(chart_data).encode(
+                                x=alt.X('Chunker:N', title=None, axis=alt.Axis(labelAngle=-30)),
+                            )
+                            
+                            # Bars for tokens per chunk (cost)
+                            bars = base.mark_bar(color='#94a3b8', opacity=0.7).encode(
+                                y=alt.Y('Tokens per Chunk:Q', title='Tokens per Chunk', axis=alt.Axis(titleColor='#64748b')),
+                                tooltip=[
+                                    alt.Tooltip('Chunker:N'),
+                                    alt.Tooltip('Tokens per Chunk:Q', format=','),
+                                    alt.Tooltip('Chunk Count:Q', format=',')
+                                ]
+                            )
+                            
+                            # Points for quality metric (performance)
+                            points = base.mark_circle(size=200, color='#3b82f6').encode(
+                                y=alt.Y('Quality:Q', title=y_metric, axis=alt.Axis(titleColor='#3b82f6')),
+                                tooltip=[
+                                    alt.Tooltip('Chunker:N'),
+                                    alt.Tooltip('Quality:Q', format='.4f', title=y_metric),
+                                    alt.Tooltip('Tokens per Chunk:Q', format=',')
+                                ]
+                            )
+                            
+                            # Combine with independent Y scales
+                            combined = alt.layer(bars, points).resolve_scale(
+                                y='independent'
+                            ).properties(height=300)
+                            
+                            st.altair_chart(combined, use_container_width=True)
+                            st.caption("📊 Bars = tokens/chunk (cost). 🔵 Points = quality. Best chunker: low bars + high points.")
         
         # ==================== CLOUD COST COMPARISON (at the end) ====================
         if pricing_data:

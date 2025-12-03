@@ -52,6 +52,10 @@ def _chunk_once(
 
     if chunk_key not in cache:
         cache[chunk_key] = chunker.chunk(documents)
+        logging.info(
+            f"Chunker {chunker.strategy} (size={chunker.chunk_size}, overlap={chunker.chunk_overlap}) "
+            f"→ {len(cache[chunk_key])} chunks"
+        )
 
     return chunk_key, cache[chunk_key]
 
@@ -130,6 +134,7 @@ def run_experiments(
                         chunker=chunker.strategy,
                         chunk_size=chunker.chunk_size,
                         chunk_overlap=chunker.chunk_overlap,
+                        chunk_count=len(chunked_nodes),
                         embedder=embedder.model_name,
                         retriever=retriever_conf.id,
                         top_k=retriever_conf.top_k,
