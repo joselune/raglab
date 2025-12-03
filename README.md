@@ -237,3 +237,78 @@ If you want to test the framework without running the full pipeline, you can use
 [Pre-generated Test Data](https://saracus-my.sharepoint.com/:f:/g/personal/j_luna_xgeeks_com/IgDRFhVdHciZTI7iPn273jdzAV206GWdTslZRpKXHUnR2vc?e=Z5Yqj0)
 
 Simply download the experiment folders and point the dashboard to them to explore results immediately.
+
+## Future Work
+
+The following features are planned but not yet implemented:
+
+### Retrieval Methods
+
+**BM25 (Keyword-based) Retriever**
+
+- Traditional sparse retrieval using term frequency and inverse document frequency
+- Best for: Exact keyword matches, domain-specific terminology
+- Would complement vector search for hybrid approaches
+- **Status:** Not yet implemented (config schema supports it, but will raise `NotImplementedError`)
+
+**Hybrid Retriever (Vector + BM25)**
+
+- Combines semantic vector search with keyword-based BM25 retrieval
+- Uses `alpha` parameter to weight between vector (1.0) and BM25 (0.0)
+- Example configurations:
+  - Balanced: `alpha: 0.5` (equal weighting)
+  - Vector-heavy: `alpha: 0.7` (favors semantic similarity)
+  - BM25-heavy: `alpha: 0.3` (favors keyword matching)
+- Best overall approach for most RAG applications
+- **Status:** Not yet implemented (config schema supports it, but will raise `NotImplementedError`)
+
+### Embedder Providers
+
+**OpenAI Embeddings**
+
+- Support for OpenAI embedding models (e.g., `text-embedding-ada-002`, `text-embedding-3-small`, `text-embedding-3-large`)
+- Cloud-based embeddings with high-quality semantic representations
+- **Status:** Not yet implemented
+
+**Additional Embedder Providers**
+
+- Support for other embedding providers (e.g., Cohere, Hugging Face, etc.)
+- **Status:** Not yet implemented
+
+### LLM Providers
+
+**OpenAI LLM Support**
+
+- Integration with OpenAI's GPT models for answer generation
+- Support for various models (GPT-3.5, GPT-4, GPT-4 Turbo, etc.)
+- **Status:** Not yet implemented
+
+**Additional LLM Providers**
+
+- Support for other LLM providers (e.g., Anthropic Claude, Google Gemini, etc.)
+- **Status:** Not yet implemented
+
+### Answer Generation
+
+**LLM-based Answer Generation**
+
+- Generate answers from retrieved chunks using LLMs
+- Support for both Ollama and OpenAI providers
+- Context-aware answer generation with retrieved document chunks
+- **Status:** Not yet implemented
+
+### Answer Quality Metrics
+
+**Generation Evaluation Metrics**
+
+- Metrics to assess the quality of generated answers:
+  - **BLEU Score**: N-gram overlap between generated and reference answers
+  - **ROUGE Score**: Recall-oriented metrics for summarization quality
+  - **Semantic Similarity**: Embedding-based similarity between generated and reference answers
+  - **Faithfulness**: How well the answer is grounded in retrieved context
+  - **Answer Relevance**: How directly the answer addresses the question
+- **Status:** Not yet implemented
+
+---
+
+> **Note:** While the configuration schema includes options for these features, attempting to use them will raise `NotImplementedError` until they are implemented. Check the project's issue tracker or contribute to add these capabilities.
