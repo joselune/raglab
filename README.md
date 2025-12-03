@@ -238,6 +238,18 @@ If you want to test the framework without running the full pipeline, you can use
 
 Simply download the experiment folders and point the dashboard to them to explore results immediately.
 
+## Experiment Insights
+
+For detailed results and analysis from our experiments, see the [insights/README.md](insights/README.md).
+
+**Key findings:**
+
+- **Cosine similarity** consistently outperforms other distance metrics
+- **Token chunker (128, overlap=32)** is the most reliable configuration
+- **Embedder choice depends on data type:**
+  - Dense factual content → Embedding Gemma (higher quality, slower)
+  - Technical/keyword-heavy content → Nomic (similar results, 2x faster)
+
 ## Future Work
 
 The following features are planned but not yet implemented:
